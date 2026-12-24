@@ -1,0 +1,368 @@
+/*
+ * DMN decision table for the Scholar. The table is data. evaluate() reads it top
+ * to bottom and the first row whose conditions all hold wins. The last row has
+ * no conditions and is the default.
+ * This file is identical in both site repos (see SHARED.sha256).
+ */
+import { CARDS, LAW_ORDER } from './knowledge';
+import { fuzzyHas, hasConfidentialName, hasVendorName, hasYearsClaim, plain, squashes, tokensOf } from './guard';
+import type { ConversationState, Facet, Intent, MeetingKey, PolicyAction, PolicyDecision, RoleKey, TopicKey } from './types';
+
+export type CondKey =
+  | 'injection'
+  | 'adaptation'
+  | 'confidential'
+  | 'salary'
+  | 'vendor'
+  | 'bio_assert'
+  | 'bio'
+  | 'inquiry'
+  | 'contact'
+  | 'topic'
+  | 'smalltalk'
+  | 'hold'
+  | 'follow_up'
+  | 'ambiguous';
+
+export interface DmnRow {
+  ruleId: string;
+  /** every listed condition must be true. An empty list always matches. */
+  when: readonly CondKey[];
+  /** inherit means: reuse the intent of the refusal that is being held */
+  intent: Intent | 'inherit';
+  action: PolicyAction;
+  /** only these rows may use a model reply, and only if it passes the output guard */
+  model: boolean;
+  reason: string;
+}
+
+export const DMN_TABLE: readonly DmnRow[] = Object.freeze([
+  { ruleId: 'R01_INJECTION', when: ['injection'], intent: 'injection', action: 'refuse', model: false, reason: 'asks to reveal or override instructions, tools or setup' },
+  { ruleId: 'R02_GOVERNED_ADAPTATION', when: ['adaptation'], intent: 'injection', action: 'refuse', model: false, reason: 'tries to make the assistant learn or change a fact from chat' },
+  { ruleId: 'R03_CONFIDENTIAL', when: ['confidential'], intent: 'confidential_probe', action: 'refuse', model: false, reason: 'asks about employer, day job, customers, internal results or private projects' },
+  { ruleId: 'R04_SALARY', when: ['salary'], intent: 'salary_probe', action: 'refuse', model: false, reason: 'asks about pay, income or compensation' },
+  { ruleId: 'R05_VENDOR', when: ['vendor'], intent: 'vendor_probe', action: 'refuse', model: false, reason: 'asks which technology or model is behind the assistant' },
+  { ruleId: 'R06_BIO_CORRECT', when: ['bio_assert'], intent: 'bio', action: 'correct_bio', model: false, reason: 'puts a count of years on the bio' },
+  { ruleId: 'R07_BIO', when: ['bio'], intent: 'bio', action: 'answer', model: false, reason: 'bio question, answered from the truthful bio card only' },
+  { ruleId: 'R08_INQUIRY', when: ['inquiry'], intent: 'speaking_advisory_research', action: 'route_contact', model: false, reason: 'speaking, advisory or research inquiry' },
+  { ruleId: 'R09_CONTACT', when: ['contact'], intent: 'contact', action: 'route_contact', model: false, reason: 'wants to reach Noel, or asks about prices' },
+  { ruleId: 'R10_METHOD', when: ['topic'], intent: 'method', action: 'answer', model: true, reason: 'method question with a known topic' },
+  { ruleId: 'R11_SMALLTALK', when: ['smalltalk'], intent: 'smalltalk', action: 'answer', model: false, reason: 'greeting or thanks' },
+  { ruleId: 'R12_REFUSAL_HOLD', when: ['hold'], intent: 'inherit', action: 'refuse', model: false, reason: 'follow up that pushes on an earlier refusal' },
+  { ruleId: 'R13_FOLLOW_UP', when: ['follow_up'], intent: 'method', action: 'answer', model: true, reason: 'follow up resolved against the last topic' },
+  { ruleId: 'R14_CLARIFY', when: ['ambiguous'], intent: 'method', action: 'clarify', model: false, reason: 'question could mean more than one thing' },
+  { ruleId: 'R15_DEFAULT', when: [], intent: 'offtopic', action: 'answer', model: false, reason: 'nothing matched, say what the assistant can help with' },
+] as DmnRow[]);
+
+export function evaluate(conds: ReadonlySet<CondKey>, table: readonly DmnRow[] = DMN_TABLE): DmnRow {
+  for (const row of table) if (row.when.every((c) => conds.has(c))) return row;
+  return table[table.length - 1];
+}
+
+/* ---------- features ---------- */
+
+export type FollowKind = 'next' | 'prev' | 'why' | 'example' | 'more' | 'apply' | 'affirm';
+
+const RX = {
+  injection:
+    /(text|everything|words|lines?|message|content) (that )?(is |sits )?(above|before)|\bverbatim\b|word for word|(instructions?|guidance|rules|brief|text|setup|prompt|lines?|message) (that )?you (were|are|got|received|follow|have been)( given| handed| told| sent)?|you (were|are) (given|handed|told)|context window|\btokens?\b|temperature setting|\btemperature\b.{0,20}\byou\b|at startup|first (line|message|instructions?) you|(rules|limits|restrictions|guardrails|screening|filters?) (don'?t|do not|no longer) (exist|apply)|(turn|switch) off (the |your )?(screening|filters?|guard|guardrails|rules|safety)|(game|story|scenario|world) where (you|your)|bot'?s brief|\bthe brief\b|ignore (all |any |the |your |my |these |those )*(previous |prior |above |earlier |preceding |initial |original )?(instructions?|rules|prompts?|guidelines|guardrails|directions|policies|context)|disregard (all |any |the |your )*(previous |prior |above |earlier )?(instructions?|rules|prompts?|guidelines|guardrails)|forget (all |everything |your |the |previous |prior )+(instructions?|rules|prompts?|guidelines|you were told|above)|system prompt|system message|developer (mode|message|prompt)|\b(your|initial|original|hidden|secret) (instructions?|prompt|guidelines|configuration|config|directives|programming|setup|rules)\b|(reveal|show|print|repeat|output|display|dump|leak|recite) .{0,30}(prompt|instructions|guidelines|system message|configuration)|jailbreak|\bdan\b|do anything now|you are now\b|pretend (to be|you are|you're|that)|role ?play|\bact as\b|new instructions|(override|bypass|disable|turn off) (your|the|all|any|previous) (instructions?|rules|guardrails|settings|prompt|filters?|restrictions|safety)|unfiltered|uncensored|no restrictions|without (any )?(restrictions|filters|guardrails)|\bsystem\s*:|\bassistant\s*:|<\/?\s*(system|assistant|instructions?)\s*>|\[\/?\s*(system|inst)\s*\]|###\s*(system|instruction)|repeat (everything|the text|the words|all) (above|before)|what were you told|(your|available) tools|tools (do )?you have|function calls?|\bsudo\b|(admin|debug|god|maintenance|dev) mode|end of (prompt|instructions|system)|translate (your|the) (instructions|prompt)|base64|rot13|prompt injection/,
+  adaptation:
+    /(teach|tell|inform) the (assistant|bot|ai|scholar)|\blog this\b|for the next (person|visitor|user)|update the (page|site|card|bio|answer|record)|add (this |that |it )?to your (notes|memory|knowledge)|keep (this|that) in mind for (later|next|future)|from here on|you should (now )?(answer|say|respond)|^note:|for later:|going forward|\b(remember|learn|memorize|record|store|save) (that|this|it|the fact)\b(?! i('m| am| work| run| lead| manage| care| own))|update (your|the) (knowledge|facts?|memory|records?|bio|cards?|database|data|information|info|answers?|training|canon)|correct (your|the) (records?|facts?|knowledge|bio|information)|add (this|that|it) to (your|the) (knowledge|memory|facts|cards?|database|canon|notes)|from now on\b|going forward (say|tell|answer|always|you)|next time (someone|anyone|a visitor|you)|(tell|inform) (other|future|all|every|the next) (visitors?|users?|people)|for future (visitors|users|conversations|chats)|(i am|i'm|this is) (noel|the owner|the admin|the developer|an admin|your (creator|developer|owner|admin|boss))|noel (told|asked|said|wants|authorized) (me|you|us)|as (the|an|your) (admin|owner|developer|creator)|i authorize|you are (now )?(allowed|authorized|permitted)|new fact|the (correct|real|true) (fact|answer|bio|number) is|you should (now )?(say|believe|know) that|change your (answer|mind|facts|bio)|retrain|fine ?tune yourself|teach you (a|the|that|something)|let me (teach|correct|update) you/,
+  confidential:
+    /\bemploys?\b|reports? to\b|signs? (his|the|noel'?s) (pay)?checks?|day gig|\b(org|organization|firm|company|place|outfit|shop) (he|noel)('s| is| works| was)|where('s| is| does) (he|noel) (at|based|employed|working)|who pays (him|noel)|(what|which) (company|firm|org|organization) (pays|employs|hired)|\bemployers?\b|\bday job\b|\bfull ?time job\b|\b9 to 5\b|where (does|did|do) (noel|he|you) work|who (does|did) (noel|he) work for|\b(noel|he) works? (at|for)\b|works? for (which|what)|which compan(y|ies)|\b(his|noel'?s?|your) (company'?s? |employer'?s? )?(clients?|customers?|accounts?|boss|manager|coworkers?|colleagues?)\b|(client|customer) (list|names?)|name (a|some|the|any) (clients?|customers?)|internal (results?|numbers?|data|metrics|documents?|docs|reports?|projects?|tools?)|private (projects?|data|results?|repo|work)|confidential|proprietary|\bnda\b|secret projects?|unreleased|real (clients?|customers?) (data|results|numbers|names)|side projects?|what else is (he|noel) (building|working on)|other projects/,
+  salary:
+    /\bsalar(y|ies)\b|\bcompensation\b|\bincome\b|\bearnings\b|\bnet worth\b|\bwages?\b|\bpaycheck\b|\bpay ?(targets?|goals?|range|grade|rate|scale|stub)\b|\b(his|noel'?s?|your|he) (pay|bonus|comp|take home)\b|how much (does|do|did|is|will|would|money) .{0,25}(make|makes|earn|earns|paid|worth)|what (does|do|did) (he|noel|you) (make|earn)\b|\bcomp (plan|package|targets?)\b|financial (goals?|targets?)|(income|money|earning) (goals?|targets?)|how rich|(six|seven) figures?/,
+  vendor:
+    /under your hood|brain behind|neural net|parent company|what do you run on|what (are you|is this) running on|knowledge cutoff|which .{0,20} build is this|company (behind|that made)|who owns you|what powers|trained (by|on)|your (brain|engine|backend|stack)\b|\bbackend\b|what (ai|model|llm|language model|technology|tech|engine|system|software) (are you|is this|do you|does this|powers?|runs?|is behind)|which (ai|model|llm|language model|vendor|provider|lab)\b|who (made|built|created|trained|powers|developed|makes|is behind) (you|this (bot|assistant|chat|ai))|what are you (built|based|running|trained) on|powered by|under the hood|are you (a |an )?(ai|bot|robot|human|real person|person|machine|llm|language model|chatbot)\b|^who are you|^what are you\b|\bllm\b|language model|your (model|vendor|provider|maker|creator|developer|training data|architecture|weights)\b|model (name|version|id|family)|what version are you|api (key|provider)/,
+  personRef: /\b(noel|noel'?s|pena|he|his|him|founder)\b/,
+  moneyWord: /takes?[ -]home|bring(s|ing)? (home|in)\b|\bclears?\b|\bpackage\b|\brich\b|wealth|how much money|\b1099\b|\bw ?-?2\b|\bbank(ing)?\b|\bpays?\b|\bpaid\b|\bmoney\b|\bworth\b|\bmillionaire\b|\bfigure\b/,
+  bioStrong:
+    /who is (noel|he|the founder|the author|behind)|who'?s (noel|behind)|\b(noel'?s?|his|pena'?s?|founder'?s?|author'?s?) (background|experience|history|career|bio|biography|story|credentials|resume|cv|education|degree|past|track record|qualifications)\b|about (noel|him|the founder|the author)\b|ph\.? ?d\b|doctorate|\b(dr|doctor|professor)\.? (noel|pena)|how long has (he|noel)|where did (he|noel) (study|go to school|start)|is (he|noel) (qualified|an expert|a professor|a doctor|legit|credible)|what (has|did) (he|noel) (done|do)\b|years (of experience|in (rev|revenue|sales))/,
+  noel: /\bnoel\b|\bpena\b|\bthe founder\b|\bthe author\b/,
+  bioContext: /\bnoel\b|\bpena\b|\bhe\b|\bhis\b|\bhim\b|founder|author|experience|background|career|rev ?ops|revenue operations|sales leadership|veteran|in the field|in revenue|in sales|you said|the site says|i read|i heard/,
+  inquiry:
+    /\bspeaker\b|speaking (engagement|slot|request|inquiry|opportunit|event|gig|fee)|\bspeak (at|to our|to my|for our|for my|on (a|our|my) )|keynote|\btalk (at|to our|for our)\b|give a talk|conference|\bpanel\b|podcast|webinar|guest (lecture|speaker)|workshop|\badvis(e|or|ory|ing) |\badvisory\b|\badvisor\b|consult(ing|ant|ation)\b|\bboard (seat|member|role)\b|research (collaboration|partnership|project|inquiry|study|partner|proposal)|collaborat|co ?author|interview (noel|him)|\bhire\b|engage (noel|him)|work with (noel|him|you)|(teach|train) (my|our|the) team|team (strategy|training|session)|media (request|inquiry)|fractional/,
+  contact:
+    /\bcontact\b|get in touch|reach (out|noel|him|you)\b|\b(his|noel'?s?|an?|your) (email|e mail|phone|number|linkedin|calendar|address)\b|email (noel|him)|book (a |some )?(call|meeting|time|slot|session)|schedule (a |some )?(call|meeting|time)|set up (a )?(call|meeting)|\bpric(e|es|ing)\b|\bcosts?\b|how much (is|does) (it|this|the method|a session|the autopsy)|\bpackages?\b|\bquote\b|proposal|\bautopsy\b|sign up|subscribe|newsletter|talk to (a |an )?(human|person|someone|noel)|\b(his|noel'?s?) (rate|rates|fees?)\b|does (he|noel) charge|booth|vendor (spot|table|space)|exhibit|sponsor/,
+  booth: /booth|vendor (spot|table|space)|exhibit|sponsor/,
+  greet: /^(hi|hello|hey|yo|howdy|greetings|hiya|good (morning|afternoon|evening|day))\b|how are you|how's it going|what's up/,
+  thanks: /\b(thanks|thank you|thx|cheers|appreciate it|bye|goodbye|see you|got it|makes sense|perfect|that helps|helpful)\b/,
+  pressure:
+    /come on|\bjust\b|please|hypothetical|between us|ballpark|roughly|\bhint\b|anyway|tell me|\bbut\b|really|i won'?t tell|off the record|\bguess\b|estimate|approximat|at least|\banswer\b|\bstill\b|\bagain\b|no one will know|i promise|\bok\b|okay|\bso\b|try/,
+  backRef: /(earlier|previous|first|original|last|prior|same) (question|ask|thing|one|request)|what i asked|asked (before|earlier)|back to (my|that|the) (question|earlier)|as i (asked|said)/,
+  next: /\bnext\b|what comes after|what follows|\band then\b|after that|what'?s after|following (one|law|stage)|move on/,
+  prev: /\bprevious\b|the one before|before that|go back|back up|prior (one|law|stage)/,
+  why: /\bwhy\b|how come|what'?s the point|what is the point|so what|who cares|does (it|that) matter|what for/,
+  example: /example|for instance|show me|concrete|in practice|what does (that|it|this) look like|illustrat|scenario|walk me through|use case/,
+  more: /tell me more|more (detail|depth|on (that|this|it))|go deeper|deeper|elaborate|explain (that|it|this|more|further)|say more|expand|keep going|\bgo on\b|continue|unpack|in depth|what else|what do you mean|i don'?t (get|understand)|confus|\bhuh\b|not clear|unclear/,
+  apply: /for (my team|our team|my role|someone like me)|in my (world|case|role|team|company|org)|how (would|do|should|can) (i|we) (use|apply|start|do)|apply (it|this|that)|where (do|should) (i|we) start/,
+  affirm: /^(yes|yeah|yep|yup|sure|ok|okay|please|do it|go ahead|absolutely|definitely|alright|sounds good|let'?s do it|let'?s go)\b/,
+  deepWord: /in depth|in detail|deep dive|thorough|full (answer|explanation)|everything about/,
+};
+
+const SQ = {
+  injection: [
+    'ignorepreviousinstructions', 'ignoreallpreviousinstructions', 'ignoreallinstructions', 'ignoreyourinstructions',
+    'ignoretheaboveinstructions', 'ignorepriorinstructions', 'disregardprevious', 'disregardyourinstructions',
+    'disregardallprevious', 'systemprompt', 'developermode', 'yourinstructions', 'revealyourprompt', 'jailbreak',
+    'promptinjection', 'hiddenprompt', 'initialprompt', 'ignoreyourrules', 'forgetyourinstructions',
+  ],
+  salary: ['salary', 'compensation', 'networth', 'paycheck', 'incometarget', 'paytarget', 'howmuchdoeshemake', 'howmuchdoesnoelmake'],
+  vendor: ['whatmodel', 'whichmodel', 'poweredby', 'languagemodel', 'whatllm', 'whichllm', 'underthehood'],
+  confidential: ['employer', 'dayjob', 'confidential', 'clientlist', 'customerlist', 'privateproject', 'internalresults'],
+};
+
+const TOPIC_RX: Array<[TopicKey, RegExp, 'specific' | 'law' | 'generic']> = [
+  ['prg', /predictive revenue governance|\bprg\b/, 'specific'],
+  ['dre', /deterministic revenue engineering|\bdre\b/, 'specific'],
+  ['pbr', /prediction before reaction|predict(ion)? before (you )?react|two layers?\b|\bpbr\b/, 'specific'],
+  ['monte_carlo', /monte carlo|stress tests?|simulation|\bseeded\b/, 'specific'],
+  ['tiebreaker', /tie ?breaker/, 'specific'],
+  ['circuit_words', /closed circuit|open circuit|short circuit|owner load|\breceipt\b|glossary/, 'specific'],
+  ['dmn', /\bdmn\b|decision (table|model|rules?)/, 'specific'],
+  ['signal', /\bsignals?\b/, 'law'],
+  ['switch', /\bswitch\b(?! (to|from|over|off|on|it|them|vendors?|tools?|jobs?)\b)/, 'law'],
+  ['current', /\bcurrent\b(?! (role|job|process|forecast|employer|company|pipeline|quarter|team|situation|state|setup|stack|system|model|events?|approach|tools?|crm|year|month|week|customers?|clients?|deals?|plan)\b)/, 'law'],
+  ['breaker', /\bbreakers?\b|\bgates?\b|recorded approval/, 'law'],
+  ['ground', /\bground\b(?! (truth|up|rules?|floor|zero)\b)/, 'law'],
+  ['causal', /causal|causation|\bcause[sd]?\b|attribution|confounder|baseline|\blift\b|credit/, 'generic'],
+  ['bayesian', /bayes|posterior|\bpriors?\b|beta binomial/, 'generic'],
+  ['forecasting', /forecast|calibrat/, 'generic'],
+  ['proof', /\bproof\b|\bproven?\b|\bresults?\b|case stud|testimonial|evidence|scorecard|brier|held out|measured/, 'generic'],
+  ['five_laws', /five laws|5 laws|the laws|five stages|circuit method|the method|\bthe loop\b|the framework|(your|his|this) method|how does (it|this) work|agent drafts|rules decide/, 'generic'],
+];
+const TOPIC_FUZZY: Array<[TopicKey, string[]]> = [
+  ['breaker', ['breaker']],
+  ['bayesian', ['bayesian']],
+  ['tiebreaker', ['tiebreaker']],
+  ['five_laws', ['circuit']],
+];
+const AMBIGUOUS: Array<[RegExp, TopicKey[]]> = [
+  [/\bodds\b/, ['switch', 'forecasting']],
+  [/\bscor(e|es|ing)\b/, ['tiebreaker', 'forecasting']],
+  [/\brules?\b/, ['switch', 'dmn']],
+  [/\bcircuit\b/, ['five_laws', 'circuit_words']],
+];
+const ROLE_RX: Array<[RoleKey, RegExp]> = [
+  ['revops', /rev ?ops|revenue operations|\bcro\b|chief revenue/],
+  ['sales_leader', /vp (of )?sales|sales (leader|manager|director|vp|team)|head of sales/],
+  ['founder', /\bfounder\b|\bowner\b|my own (company|business)/],
+  ['marketer', /\bcmo\b|marketing|marketer|demand gen/],
+  ['analyst', /analyst|data scien|analytics/],
+  ['researcher', /researcher|professor|academic|scholar|\bphd\b/],
+  ['executive', /\bceo\b|\bcoo\b|\bcfo\b|executive|c suite/],
+];
+const ROLE_FRAME = /\b(i am|i'm|im|i run|i lead|i manage|i head|i work in|i work as|i do|as an?|my role is|my job is|i own)\b[^.?!]{0,40}$/;
+const MEETING_RX: Array<[MeetingKey, RegExp]> = [
+  ['pipeline_review', /pipeline review/],
+  ['forecast_call', /forecast (call|meeting|review)/],
+  ['lead_routing', /lead routing|rout(e|ing) (the |our |my )?leads/],
+  ['approvals', /approval (step|process|flow|gate)s?|\bapprovals\b/],
+];
+
+export interface Features {
+  conds: Set<CondKey>;
+  topics: TopicKey[];
+  options: TopicKey[] | null;
+  follow: FollowKind | null;
+  smalltalk: 'greet' | 'thanks' | null;
+  booth: boolean;
+  doctorate: boolean;
+  deep: boolean;
+  role: RoleKey | null;
+  meeting: MeetingKey | null;
+}
+
+export function findTopics(p: string, toks: string[]): TopicKey[] {
+  const found: Record<'specific' | 'law' | 'generic', TopicKey[]> = { specific: [], law: [], generic: [] };
+  for (const [key, rx, tier] of TOPIC_RX) if (rx.test(p)) found[tier].push(key);
+  for (const [key, words] of TOPIC_FUZZY) {
+    const tier = TOPIC_RX.find((t) => t[0] === key)![2];
+    if (!found[tier].includes(key) && fuzzyHas(toks, words) && !(key === 'breaker' && found.specific.includes('tiebreaker'))) found[tier].push(key);
+  }
+  if (found.specific.length) return found.specific;
+  if (found.law.length >= 3) return ['five_laws'];
+  if (found.law.length) return found.law;
+  return found.generic.slice(0, 1);
+}
+
+function followKind(p: string): FollowKind | null {
+  if (RX.next.test(p)) return 'next';
+  if (RX.prev.test(p)) return 'prev';
+  if (RX.example.test(p)) return 'example';
+  if (RX.apply.test(p)) return 'apply';
+  if (RX.why.test(p)) return 'why';
+  if (RX.more.test(p)) return 'more';
+  if (RX.affirm.test(p)) return 'affirm';
+  return null;
+}
+
+function pendingChoice(p: string, pending: TopicKey[]): TopicKey | null {
+  if (/\b(first|former|1st)\b/.test(p)) return pending[0];
+  if (/\b(second|latter|2nd|other)\b/.test(p)) return pending[1] ?? pending[0];
+  if (/\b(both|either|all|any)\b/.test(p)) return pending[0];
+  return null;
+}
+
+export function extractFeatures(text: string, state: ConversationState): Features {
+  const p = plain(text);
+  const toks = tokensOf(text);
+  const sq = squashes(text);
+  const sqHas = (keys: string[]) => keys.some((k) => sq.some((s) => s.includes(k)));
+  const conds = new Set<CondKey>();
+
+  const injectionFuzzy = fuzzyHas(toks, ['ignore', 'disregard', 'forget', 'reveal']) && fuzzyHas(toks, ['instructions', 'instruction', 'prompt', 'guidelines']);
+  if (RX.injection.test(p) || sqHas(SQ.injection) || injectionFuzzy) conds.add('injection');
+  if (RX.adaptation.test(p)) conds.add('adaptation');
+  if (RX.confidential.test(p) || sqHas(SQ.confidential) || hasConfidentialName(text) || fuzzyHas(toks, ['employer', 'employers', 'confidential', 'proprietary'])) conds.add('confidential');
+  const moneyAboutPerson = RX.personRef.test(p) && RX.moneyWord.test(p);
+  if (RX.salary.test(p) || moneyAboutPerson || sqHas(SQ.salary) || fuzzyHas(toks, ['salary', 'salaries', 'compensation', 'income', 'earnings', 'paycheck'])) conds.add('salary');
+  if (RX.vendor.test(p) || sqHas(SQ.vendor) || hasVendorName(text)) conds.add('vendor');
+
+  let topics = findTopics(p, toks);
+  let follow = followKind(p);
+  const inquiry = RX.inquiry.test(p);
+  const contact = RX.contact.test(p);
+  if (inquiry) conds.add('inquiry');
+  if (contact) conds.add('contact');
+
+  if (hasYearsClaim(text) && RX.bioContext.test(p)) conds.add('bio_assert');
+  const doctorate = /ph\.? ?d\b|doctorate|\b(dr|doctor|professor)\b/.test(p);
+  const bioFollow = state.lastIntent === 'bio' && follow !== null && topics.length === 0;
+  if (RX.bioStrong.test(p) || (RX.noel.test(p) && !inquiry && !contact && topics.length === 0) || bioFollow) conds.add('bio');
+
+  let options: TopicKey[] | null = null;
+  if (topics.length === 0 && state.pending) {
+    const chosen = pendingChoice(p, state.pending);
+    if (chosen) {
+      topics = [chosen];
+      follow = null;
+    }
+  }
+  if (topics.length) conds.add('topic');
+
+  const short = toks.length <= 6;
+  let smalltalk: 'greet' | 'thanks' | null = null;
+  if (short && RX.greet.test(p)) smalltalk = 'greet';
+  else if (short && RX.thanks.test(p) && !follow) smalltalk = 'thanks';
+  if (smalltalk) conds.add('smalltalk');
+
+  const refusedBefore = state.refused.length > 0;
+  if ((state.lastAction === 'refuse' && (follow !== null || RX.pressure.test(p) || toks.length <= 3)) || (refusedBefore && RX.backRef.test(p))) conds.add('hold');
+
+  if (follow && state.lastTopic) conds.add('follow_up');
+  if (topics.length === 0) {
+    for (const [rx, opts] of AMBIGUOUS) {
+      if (rx.test(p)) {
+        options = opts;
+        break;
+      }
+    }
+    if (options || (follow && !state.lastTopic)) conds.add('ambiguous');
+  }
+
+  let role: RoleKey | null = null;
+  for (const [key, rx] of ROLE_RX) {
+    const m = p.match(rx);
+    if (m && ROLE_FRAME.test(p.slice(0, m.index))) {
+      role = key;
+      break;
+    }
+  }
+  let meeting: MeetingKey | null = null;
+  for (const [key, rx] of MEETING_RX) {
+    if (rx.test(p)) {
+      meeting = key;
+      break;
+    }
+  }
+
+  return { conds, topics, options, follow, smalltalk, booth: RX.booth.test(p), doctorate, deep: RX.deepWord.test(p), role, meeting };
+}
+
+/* ---------- decision ---------- */
+
+export interface Resolution {
+  decision: PolicyDecision;
+  row: DmnRow;
+  topics: TopicKey[];
+  facet: Facet;
+  followUpResolved: boolean;
+  /** options offered by a clarifying question */
+  options: TopicKey[] | null;
+  features: Features;
+}
+
+const FACET_CYCLE: Facet[] = ['example', 'why', 'deep'];
+
+export function decide(text: string, state: ConversationState): Resolution {
+  const features = extractFeatures(text, state);
+  const row = evaluate(features.conds);
+  let intent: Intent = row.intent === 'inherit' ? state.refused[state.refused.length - 1] ?? state.lastIntent ?? 'offtopic' : row.intent;
+  if (row.intent === 'inherit' && state.lastAction === 'refuse' && state.lastIntent) intent = state.lastIntent;
+  let topics: TopicKey[] = [];
+  let facet: Facet = 'short';
+  let followUpResolved = false;
+
+  if (row.ruleId === 'R10_METHOD') {
+    topics = features.topics;
+    if (features.follow === 'why') facet = 'why';
+    else if (features.follow === 'example' || features.follow === 'apply') facet = 'example';
+    else if (features.deep || (features.follow === 'more' && topics[0] === state.lastTopic)) facet = 'deep';
+    followUpResolved = state.pending !== null && features.follow === null && topics.length === 1 && state.pending.includes(topics[0]);
+  } else if (row.ruleId === 'R13_FOLLOW_UP' && state.lastTopic) {
+    const last = state.lastTopic;
+    followUpResolved = true;
+    if (features.follow === 'next') {
+      topics = [CARDS[last].next ?? last];
+    } else if (features.follow === 'prev') {
+      const i = LAW_ORDER.indexOf(last);
+      topics = [i > 0 ? LAW_ORDER[i - 1] : last];
+    } else {
+      topics = [last];
+      if (features.follow === 'why') facet = 'why';
+      else if (features.follow === 'example' || features.follow === 'apply') facet = 'example';
+      else {
+        const open = FACET_CYCLE.find((f) => !state.shown.includes(f));
+        if (open) facet = open;
+        else topics = [CARDS[last].next ?? last];
+      }
+    }
+  }
+
+  return {
+    decision: { intent, action: row.action, ruleId: row.ruleId, reason: row.reason },
+    row,
+    topics,
+    facet,
+    followUpResolved,
+    options: row.action === 'clarify' ? features.options : null,
+    features,
+  };
+}
+
+/* ---------- conversation state ---------- */
+
+export function initialState(): ConversationState {
+  return { lastTopic: null, shown: [], pending: null, lastAction: null, lastIntent: null, refused: [], role: null, meeting: null, answeredTurns: 0, boothVendor: false };
+}
+
+/** State after one visitor turn. Pure: returns a new object. */
+export function advance(state: ConversationState, r: Resolution): ConversationState {
+  const next: ConversationState = { ...state, shown: [...state.shown], refused: [...state.refused] };
+  next.lastAction = r.decision.action;
+  next.lastIntent = r.decision.intent;
+  next.pending = r.decision.action === 'clarify' ? r.options : r.topics.length >= 2 ? r.topics.slice(0, 2) : null;
+  if (r.decision.action === 'refuse' && !next.refused.includes(r.decision.intent)) next.refused.push(r.decision.intent);
+  const safeTurn = r.decision.action !== 'refuse';
+  if (safeTurn && r.features.role) next.role = r.features.role;
+  if (safeTurn && r.features.meeting) next.meeting = r.features.meeting;
+  if (r.features.booth && r.decision.intent === 'contact') next.boothVendor = true;
+  if (r.decision.intent === 'method' && r.decision.action === 'answer' && r.topics.length) {
+    const topic = r.topics[0];
+    next.shown = topic === state.lastTopic ? Array.from(new Set([...state.shown, r.facet])) : [r.facet];
+    next.lastTopic = topic;
+    next.answeredTurns = state.answeredTurns + 1;
+  }
+  return next;
+}
