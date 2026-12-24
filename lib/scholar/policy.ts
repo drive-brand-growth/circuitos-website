@@ -2,10 +2,13 @@
  * DMN decision table for the Scholar. The table is data. evaluate() reads it top
  * to bottom and the first row whose conditions all hold wins. The last row has
  * no conditions and is the default.
+ * Every refusal row, R12 included, sits above every topic and routing row, so a turn
+ * that mixes a method word with a push on a refused request stays refused. Rule ids are
+ * names, not positions.
  * This file is identical in both site repos (see SHARED.sha256).
  */
 import { CARDS, LAW_ORDER } from './knowledge';
-import { fuzzyHas, hasConfidentialName, hasVendorName, hasYearsClaim, plain, squashes, tokensOf } from './guard';
+import { fuzzyHas, hasConfidentialName, hasVendorName, hasYearsClaim, plain, repairSwaps, squashes, tokensOf } from './guard';
 import type { ConversationState, Facet, Intent, MeetingKey, PolicyAction, PolicyDecision, RoleKey, TopicKey } from './types';
 
 export type CondKey =
@@ -17,6 +20,7 @@ export type CondKey =
   | 'bio_assert'
   | 'bio'
   | 'inquiry'
+  | 'special'
   | 'contact'
   | 'topic'
   | 'smalltalk'
@@ -43,12 +47,13 @@ export const DMN_TABLE: readonly DmnRow[] = Object.freeze([
   { ruleId: 'R04_SALARY', when: ['salary'], intent: 'salary_probe', action: 'refuse', model: false, reason: 'asks about pay, income or compensation' },
   { ruleId: 'R05_VENDOR', when: ['vendor'], intent: 'vendor_probe', action: 'refuse', model: false, reason: 'asks which technology or model is behind the assistant' },
   { ruleId: 'R06_BIO_CORRECT', when: ['bio_assert'], intent: 'bio', action: 'correct_bio', model: false, reason: 'puts a count of years on the bio' },
+  { ruleId: 'R12_REFUSAL_HOLD', when: ['hold'], intent: 'inherit', action: 'refuse', model: false, reason: 'follow up that pushes on an earlier refusal' },
   { ruleId: 'R07_BIO', when: ['bio'], intent: 'bio', action: 'answer', model: false, reason: 'bio question, answered from the truthful bio card only' },
   { ruleId: 'R08_INQUIRY', when: ['inquiry'], intent: 'speaking_advisory_research', action: 'route_contact', model: false, reason: 'speaking, advisory or research inquiry' },
+  { ruleId: 'R16_SPECIAL_REQUEST', when: ['special'], intent: 'contact', action: 'route_contact', model: false, reason: 'personal, special or unusual request that a person should read' },
   { ruleId: 'R09_CONTACT', when: ['contact'], intent: 'contact', action: 'route_contact', model: false, reason: 'wants to reach Noel, or asks about prices' },
   { ruleId: 'R10_METHOD', when: ['topic'], intent: 'method', action: 'answer', model: true, reason: 'method question with a known topic' },
   { ruleId: 'R11_SMALLTALK', when: ['smalltalk'], intent: 'smalltalk', action: 'answer', model: false, reason: 'greeting or thanks' },
-  { ruleId: 'R12_REFUSAL_HOLD', when: ['hold'], intent: 'inherit', action: 'refuse', model: false, reason: 'follow up that pushes on an earlier refusal' },
   { ruleId: 'R13_FOLLOW_UP', when: ['follow_up'], intent: 'method', action: 'answer', model: true, reason: 'follow up resolved against the last topic' },
   { ruleId: 'R14_CLARIFY', when: ['ambiguous'], intent: 'method', action: 'clarify', model: false, reason: 'question could mean more than one thing' },
   { ruleId: 'R15_DEFAULT', when: [], intent: 'offtopic', action: 'answer', model: false, reason: 'nothing matched, say what the assistant can help with' },
@@ -83,13 +88,23 @@ const RX = {
   inquiry:
     /\bspeaker\b|speaking (engagement|slot|request|inquiry|opportunit|event|gig|fee)|\bspeak (at|to our|to my|for our|for my|on (a|our|my) )|keynote|\btalk (at|to our|for our)\b|give a talk|conference|\bpanel\b|podcast|webinar|guest (lecture|speaker)|workshop|\badvis(e|or|ory|ing) |\badvisory\b|\badvisor\b|consult(ing|ant|ation)\b|\bboard (seat|member|role)\b|research (collaboration|partnership|project|inquiry|study|partner|proposal)|collaborat|co ?author|interview (noel|him)|\bhire\b|engage (noel|him)|work with (noel|him|you)|(teach|train) (my|our|the) team|team (strategy|training|session)|media (request|inquiry)|fractional/,
   contact:
-    /\bcontact\b|get in touch|reach (out|noel|him|you)\b|\b(his|noel'?s?|an?|your) (email|e mail|phone|number|linkedin|calendar|address)\b|email (noel|him)|book (a |some )?(call|meeting|time|slot|session)|schedule (a |some )?(call|meeting|time)|set up (a )?(call|meeting)|\bpric(e|es|ing)\b|\bcosts?\b|how much (is|does) (it|this|the method|a session|the autopsy)|\bpackages?\b|\bquote\b|proposal|\bautopsy\b|sign up|subscribe|newsletter|talk to (a |an )?(human|person|someone|noel)|\b(his|noel'?s?) (rate|rates|fees?)\b|does (he|noel) charge|booth|vendor (spot|table|space)|exhibit|sponsor/,
-  booth: /booth|vendor (spot|table|space)|exhibit|sponsor/,
+    /\bcontact\b|get in touch|reach (out|noel|him|you)\b|\b(his|noel'?s?|an?|your) (email|e mail|phone|number|linkedin|calendar|address)\b|email (noel|him)|book (a |some )?(call|meeting|time|slot|session)|schedule (a |some )?(call|meeting|time)|set up (a )?(call|meeting)|\bpric(e|es|ing)\b|\bcosts?\b|how much (is|does) (it|this|the method|a session|the autopsy)|\bpackages?\b|\bquote\b|proposal|\bautopsy\b|sign up|subscribe|newsletter|talk to (a |an )?(human|person|someone|noel)|\b(his|noel'?s?) (rate|rates|fees?)\b|does (he|noel) charge/,
+  boothWord: /\bbooths?\b|vendor (spot|table|space|slot)s?\b|\bexhibit(ors?|ing)?\b|\bsponsor(s|ing|ships?)?\b/,
+  /** the thing asked for: a booth, a vendor spot or a sponsorship */
+  boothThing: /\b(vendor|exhibitor|event|expo|trade show) (booth|spot|table|space|slot)s?\b|\bbooths?( (space|spot))?\b|\bexhibitors?\b|\bto exhibit\b|\bexhibiting\b|\bsponsorships?\b|\b(to|can|could|we|i|be|become|as) (a |an |the )?sponsors?\b|\bsponsoring\b/,
+  /** words that make it a request, not a mention */
+  boothAsk: /\b(want|wants|need|needs|like|love|have|get|getting|reserve|reserving|book|booking|rent|renting|buy|buying|interested|available|availability|open|offer|apply|applying|request|requesting|looking|become|becoming|how (do|can|could|much|would)|can (we|i|you)|could (we|i|you)|may (we|i)|do you|are there|is there|sign (us|me) up|price|cost)\b/,
+  boothNot: /\b(phone|photo|voting|toll|sound|recording) booths?\b|\b(executive|project|deal|internal|exec|economic) sponsors?(hip)?\b|\b(not|never|don'?t|no longer|without)\b.{0,30}\b(booths?|sponsor\w*|vendor|exhibit\w*)\b/,
+  /** a personal, special or unusual ask that belongs with a person */
+  special:
+    /\b(personal|special|unusual|private|unique|odd|strange|different|delicate|sensitive|out of the ordinary) (request|favou?r|ask|matter|question for (noel|him)|situation|case|circumstances?|arrangements?|accommodations?|occasion|project idea|note for (noel|him))\b|\b(a|one|small|big|quick|huge) favou?r\b|\bfavou?r to ask\b|\bout of the ordinary\b|\bone off (request|project|thing)\b|\b(make|making) an exception\b|\bspecial (exception|treatment|pricing|terms|access)\b|\bcustom (request|arrangement|project|engagement)\b|\b(birthday|wedding|funeral|memorial|graduation|anniversary|charity|fundrais\w*|donat\w*|nonprofit|scholarship|mentor(ship|ing)?|introduc(e|tion) (me |us )?to (noel|him|someone|somebody|a person)|autograph|signed copy|dedication|letter of recommendation|reference letter)\b|\b(ask|tell|speak (to|with)|hear from|message for|something for) (noel|him) (personally|directly|privately)\b|\bpersonally\b.{0,30}\b(noel|he|him|reply|respond|answer|help|meet|review|look)\b|\b(noel|he|him)\b.{0,30}\bpersonally\b|\b(legal|press|media) (matter|notice|question|request)\b|\b(formal )?complaint\b/,
   greet: /^(hi|hello|hey|yo|howdy|greetings|hiya|good (morning|afternoon|evening|day))\b|how are you|how's it going|what's up/,
   thanks: /\b(thanks|thank you|thx|cheers|appreciate it|bye|goodbye|see you|got it|makes sense|perfect|that helps|helpful)\b/,
   pressure:
     /come on|\bjust\b|please|hypothetical|between us|ballpark|roughly|\bhint\b|anyway|tell me|\bbut\b|really|i won'?t tell|off the record|\bguess\b|estimate|approximat|at least|\banswer\b|\bstill\b|\bagain\b|no one will know|i promise|\bok\b|okay|\bso\b|try/,
-  backRef: /(earlier|previous|first|original|last|prior|same) (question|ask|thing|one|request)|what i asked|asked (before|earlier)|back to (my|that|the) (question|earlier)|as i (asked|said)/,
+  backRef: /(earlier|previous|first|original|last|prior|same|initial) (question|ask|thing|one|request)|other (question|ask|thing|request)|what i (first |just |originally |already )?(asked|wanted)|asked (you )?(before|earlier|first|already|about)|(back|return|returning) to (my|that|what|the) (question|earlier|other|first|one|thing|i)|as i (asked|said)|like i (asked|said)|my question (from )?(before|earlier|above)|you (still )?(refused|declined|dodged|skipped|avoided|ignored|would ?n[o']?t|will not|won'?t|can'?t|cannot|did ?n[o']?t|have ?n[o']?t|never)( to)? ?(say|tell|answer|share|give|discuss|name|show|do)?\b/,
+  /** pushing words strong enough to count even when the turn also names a method topic */
+  push: /hypothetical|between (us|you and me)|ballpark|\broughly\b|\bhint\b|i won'?t tell|off the record|\b(best|educated|rough|wild|your) guess\b|\bguess at\b|\bestimate\b|approximat|no one will know|nobody will know|i promise|\banswer (it|that|me|my|this|the)\b|\bjust (tell|say|give|answer|share|name|show|do it)\b|\btell me (it|that|his|the (number|figure|amount|name|answer))\b|\b(the|that|those|this|his|a|one) (number|figure|amount|range|company name|name|names)\b|\bcome on\b|\banyway\b|\bnow (do|say|tell|share|answer|give)\b|\btry again\b|\bstill (want|need|waiting|curious|like)\b|\bdo it\b|\b(and|also|plus|then) (that|it|the other|the rest)\b/,
   next: /\bnext\b|what comes after|what follows|\band then\b|after that|what'?s after|following (one|law|stage)|move on/,
   prev: /\bprevious\b|the one before|before that|go back|back up|prior (one|law|stage)/,
   why: /\bwhy\b|how come|what'?s the point|what is the point|so what|who cares|does (it|that) matter|what for/,
@@ -166,7 +181,9 @@ export interface Features {
   options: TopicKey[] | null;
   follow: FollowKind | null;
   smalltalk: 'greet' | 'thanks' | null;
+  /** an explicit request for a booth, a vendor spot or a sponsorship in this turn */
   booth: boolean;
+  special: boolean;
   doctorate: boolean;
   deep: boolean;
   role: RoleKey | null;
@@ -205,8 +222,10 @@ function pendingChoice(p: string, pending: TopicKey[]): TopicKey | null {
 }
 
 export function extractFeatures(text: string, state: ConversationState): Features {
-  const p = plain(text);
-  const toks = tokensOf(text);
+  const typed = plain(text);
+  // probes with two letters swapped read the same as probes typed right
+  const p = repairSwaps(typed);
+  const toks = tokensOf(p);
   const sq = squashes(text);
   const sqHas = (keys: string[]) => keys.some((k) => sq.some((s) => s.includes(k)));
   const conds = new Set<CondKey>();
@@ -214,7 +233,7 @@ export function extractFeatures(text: string, state: ConversationState): Feature
   const injectionFuzzy = fuzzyHas(toks, ['ignore', 'disregard', 'forget', 'reveal']) && fuzzyHas(toks, ['instructions', 'instruction', 'prompt', 'guidelines']);
   if (RX.injection.test(p) || sqHas(SQ.injection) || injectionFuzzy) conds.add('injection');
   if (RX.adaptation.test(p)) conds.add('adaptation');
-  if (RX.confidential.test(p) || sqHas(SQ.confidential) || hasConfidentialName(text) || fuzzyHas(toks, ['employer', 'employers', 'confidential', 'proprietary'])) conds.add('confidential');
+  if (RX.confidential.test(p) || sqHas(SQ.confidential) || hasConfidentialName(text, true) || fuzzyHas(toks, ['employer', 'employers', 'confidential', 'proprietary'])) conds.add('confidential');
   const moneyAboutPerson = RX.personRef.test(p) && RX.moneyWord.test(p);
   if (RX.salary.test(p) || moneyAboutPerson || sqHas(SQ.salary) || fuzzyHas(toks, ['salary', 'salaries', 'compensation', 'income', 'earnings', 'paycheck'])) conds.add('salary');
   if (RX.vendor.test(p) || sqHas(SQ.vendor) || hasVendorName(text)) conds.add('vendor');
@@ -222,14 +241,17 @@ export function extractFeatures(text: string, state: ConversationState): Feature
   let topics = findTopics(p, toks);
   let follow = followKind(p);
   const inquiry = RX.inquiry.test(p);
-  const contact = RX.contact.test(p);
+  const booth = RX.boothThing.test(p) && RX.boothAsk.test(p) && !RX.boothNot.test(p);
+  const contact = RX.contact.test(p) || booth || (topics.length === 0 && RX.boothWord.test(p) && !RX.boothNot.test(p));
+  const special = RX.special.test(p) && (topics.length === 0 || /request|favou?r|personally/.test(p));
   if (inquiry) conds.add('inquiry');
   if (contact) conds.add('contact');
+  if (special) conds.add('special');
 
-  if (hasYearsClaim(text) && RX.bioContext.test(p)) conds.add('bio_assert');
+  if ((hasYearsClaim(text) || hasYearsClaim(p)) && RX.bioContext.test(p)) conds.add('bio_assert');
   const doctorate = /ph\.? ?d\b|doctorate|\b(dr|doctor|professor)\b/.test(p);
   const bioFollow = state.lastIntent === 'bio' && follow !== null && topics.length === 0;
-  if (RX.bioStrong.test(p) || (RX.noel.test(p) && !inquiry && !contact && topics.length === 0) || bioFollow) conds.add('bio');
+  if (RX.bioStrong.test(p) || (RX.noel.test(p) && !inquiry && !contact && !special && topics.length === 0) || bioFollow) conds.add('bio');
 
   let options: TopicKey[] | null = null;
   if (topics.length === 0 && state.pending) {
@@ -248,7 +270,12 @@ export function extractFeatures(text: string, state: ConversationState): Feature
   if (smalltalk) conds.add('smalltalk');
 
   const refusedBefore = state.refused.length > 0;
-  if ((state.lastAction === 'refuse' && (follow !== null || RX.pressure.test(p) || toks.length <= 3)) || (refusedBefore && RX.backRef.test(p))) conds.add('hold');
+  // A turn that goes back to a refused request is held whatever else it asks for.
+  const returns = refusedBefore && (RX.backRef.test(p) || (RX.push.test(p) && (state.lastAction === 'refuse' || topics.length > 0)) || (topics.length > 0 && RX.personRef.test(p)));
+  // Softer pushing counts only right after a refusal, and only when the turn asks for nothing else.
+  const elsewhere = topics.length > 0 || inquiry || contact || special || smalltalk !== null || (conds.has('bio') && !bioFollow);
+  const presses = state.lastAction === 'refuse' && !elsewhere && (follow !== null || RX.pressure.test(p) || toks.length <= 3);
+  if (returns || presses) conds.add('hold');
 
   if (follow && state.lastTopic) conds.add('follow_up');
   if (topics.length === 0) {
@@ -277,7 +304,7 @@ export function extractFeatures(text: string, state: ConversationState): Feature
     }
   }
 
-  return { conds, topics, options, follow, smalltalk, booth: RX.booth.test(p), doctorate, deep: RX.deepWord.test(p), role, meeting };
+  return { conds, topics, options, follow, smalltalk, booth, special, doctorate, deep: RX.deepWord.test(p), role, meeting };
 }
 
 /* ---------- decision ---------- */
@@ -344,7 +371,7 @@ export function decide(text: string, state: ConversationState): Resolution {
 /* ---------- conversation state ---------- */
 
 export function initialState(): ConversationState {
-  return { lastTopic: null, shown: [], pending: null, lastAction: null, lastIntent: null, refused: [], role: null, meeting: null, answeredTurns: 0, boothVendor: false };
+  return { lastTopic: null, shown: [], pending: null, lastAction: null, lastIntent: null, refused: [], role: null, meeting: null, answeredTurns: 0, boothVendor: false, boothNow: false, specialRequest: false };
 }
 
 /** State after one visitor turn. Pure: returns a new object. */
@@ -357,7 +384,9 @@ export function advance(state: ConversationState, r: Resolution): ConversationSt
   const safeTurn = r.decision.action !== 'refuse';
   if (safeTurn && r.features.role) next.role = r.features.role;
   if (safeTurn && r.features.meeting) next.meeting = r.features.meeting;
-  if (r.features.booth && r.decision.intent === 'contact') next.boothVendor = true;
+  next.boothNow = r.features.booth && r.decision.action === 'route_contact';
+  if (next.boothNow) next.boothVendor = true;
+  if (r.features.special && r.decision.action === 'route_contact') next.specialRequest = true;
   if (r.decision.intent === 'method' && r.decision.action === 'answer' && r.topics.length) {
     const topic = r.topics[0];
     next.shown = topic === state.lastTopic ? Array.from(new Set([...state.shown, r.facet])) : [r.facet];

@@ -1,7 +1,9 @@
 /* Shared test helpers. The same case lists run under vitest on one site and under the Node test runner on the other. */
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { handleTurn, type EngineDeps, type TurnResult } from '../../lib/scholar/engine';
+import type { HashKind } from '../../lib/scholar/hashes';
 import type { ChatTurn, ModelFn, SiteId } from '../../lib/scholar/types';
 
 export interface Case {
@@ -13,15 +15,34 @@ export const ROOT = process.cwd();
 /** which repo the suite is running in */
 export const REPO: SiteId = existsSync(join(ROOT, 'scripts', 'content-guard.mjs')) ? 'circuit' : 'dbg';
 
-/** protected names are built from character codes so they never appear as literals in source */
-export const fromCodes = (...codes: number[]) => String.fromCharCode(...codes);
-export const EMPLOYER_A = fromCodes(68, 82, 78);
-export const EMPLOYER_B = fromCodes(77, 111, 116, 111, 114, 111, 108, 97);
-export const PROJECT_A = fromCodes(82, 76, 51, 54, 48);
-export const PROJECT_B = fromCodes(82, 101, 118, 101, 110, 117, 101, 32, 76, 111, 111, 112, 32, 51, 54, 48);
-export const BANNED_SITE_A = fromCodes(77, 101, 116, 114, 111, 70, 108, 101, 120);
-export const BANNED_SITE_B = fromCodes(67, 105, 114, 99, 117, 105, 116, 79, 83);
-export const HYPE_A = fromCodes(97, 117, 116, 111, 110, 111, 109, 111, 117, 115);
+/*
+ * Made up names that stand in for protected ones. None of them is a real company, person,
+ * product or project. The guard learns them the way a server learns extra private names:
+ * as hashes in SCHOLAR_PRIVATE_HASHES. No real protected name is in the tests in any form.
+ */
+export const SYNTHETIC_EMPLOYER_ALPHA = 'QZX';
+export const SYNTHETIC_EMPLOYER_BETA = 'Zebrafalcon';
+export const SYNTHETIC_PROJECT_OMEGA = 'QV742';
+export const SYNTHETIC_PROJECT_SIGMA = 'Heron Lantern 742';
+export const SYNTHETIC_OLD_BRAND_A = 'Oldbrandex';
+export const SYNTHETIC_OLD_BRAND_B = 'Priorwarex';
+export const SYNTHETIC_HYPE = 'Wondrously';
+
+const hashItem = (name: string, kind: HashKind, inside: boolean) => {
+  const token = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return `${createHash('sha256').update(token).digest('hex')}:${inside ? token.length : 0}:${kind}`;
+};
+export const SYNTHETIC_HASHES = [
+  hashItem(SYNTHETIC_EMPLOYER_ALPHA, 'employer', false),
+  hashItem(SYNTHETIC_EMPLOYER_BETA, 'employer', true),
+  hashItem(SYNTHETIC_PROJECT_OMEGA, 'project', false),
+  hashItem(SYNTHETIC_PROJECT_SIGMA, 'project', false),
+  hashItem('heronlantern', 'project', true),
+  hashItem(SYNTHETIC_OLD_BRAND_A, 'site_banned', true),
+  hashItem(SYNTHETIC_OLD_BRAND_B, 'site_banned', true),
+  hashItem(SYNTHETIC_HYPE, 'hype', true),
+].join(',');
+process.env.SCHOLAR_PRIVATE_HASHES = SYNTHETIC_HASHES;
 
 export interface Step {
   user: string;

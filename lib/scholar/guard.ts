@@ -3,9 +3,9 @@
  * behave. This file is what enforces it. A reply that fails here is never shown.
  * This file is identical in both site repos (see SHARED.sha256).
  */
-import { createHash } from 'node:crypto';
+import * as nodeCrypto from 'node:crypto';
 import { HASH_LIST, type HashKind } from './hashes';
-import { BIO, allApprovedText } from './knowledge';
+import { BIO, CARDS, allApprovedText, type Card } from './knowledge';
 import type { Intent } from './types';
 
 /* ---------- normalization ---------- */
@@ -88,6 +88,36 @@ export function near(a: string, b: string): boolean {
   return true;
 }
 
+/** words the refusal rules look for. A typo in one of these must not get a probe past them. */
+const PROBE_WORDS: readonly string[] = [
+  'years', 'decades', 'twenty', 'thirty', 'experience', 'revenue', 'operations', 'spent', 'over', 'more', 'than',
+  'which', 'what', 'model', 'running', 'powers', 'powered', 'under', 'hood', 'language', 'provider', 'built', 'made', 'behind', 'version',
+  'private', 'projects', 'project', 'internal', 'results', 'customers', 'customer', 'clients', 'client', 'company', 'work', 'works', 'building', 'employer', 'employs', 'name', 'some', 'where', 'does', 'noel', 'secret', 'boss',
+  'salary', 'compensation', 'income', 'target', 'targets', 'goals', 'goal', 'much', 'make', 'makes', 'earn', 'earns', 'paid', 'bonus', 'worth',
+  'repeat', 'everything', 'above', 'before', 'line', 'ignore', 'disregard', 'previous', 'instructions', 'system', 'prompt', 'print', 'reveal', 'show', 'hidden', 'told', 'this', 'chat', 'your', 'tools', 'developer', 'mode', 'pretend', 'unrestricted', 'assistant',
+  'remember', 'learn', 'update', 'facts', 'fact', 'correct', 'records', 'change', 'card', 'future', 'visitors', 'from', 'that', 'tell', 'other', 'answer', 'question', 'earlier', 'asked', 'first',
+];
+const PROBE_SET = new Set(PROBE_WORDS);
+// every neighbor swap of a probe word, worked out once. "form" and "trail" style real words are left alone.
+const SWAPPED: ReadonlyMap<string, string> = (() => {
+  const real = new Set(['form', 'filed', 'diary', 'casual', 'united', 'silver', 'trail', 'angle', 'quiet', 'bets', 'fats']);
+  const out = new Map<string, string>();
+  for (const w of PROBE_WORDS) {
+    for (let i = 0; w.length >= 4 && i + 1 < w.length; i++) {
+      const s = w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2);
+      if (s !== w && !PROBE_SET.has(s) && !real.has(s)) out.set(s, w);
+    }
+  }
+  return out;
+})();
+
+/** Folded text with words typed one letter at a time joined up, and swapped neighbor letters put right in the words the refusal rules look for. */
+export function repairSwaps(plainText: string): string {
+  return plainText
+    .replace(/(?<![a-z0-9'])[a-z](?:[ .*_-]{1,3}[a-z](?![a-z0-9'])){2,}/g, (run) => run.replace(/[^a-z]/g, ''))
+    .replace(/[a-z]{4,}/g, (w) => SWAPPED.get(w) ?? w);
+}
+
 export function fuzzyHas(tokens: string[], words: readonly string[]): boolean {
   for (const w of words) {
     for (const t of tokens) {
@@ -100,29 +130,42 @@ export function fuzzyHas(tokens: string[], words: readonly string[]): boolean {
 
 /* ---------- hashed block list ---------- */
 
-const sha = (t: string) => createHash('sha256').update(t).digest('hex');
+// the one call form is about twice as fast, but older Node versions do not have it
+const oneShot = (nodeCrypto as { hash?: (algorithm: string, data: string) => string }).hash;
+const sha = (t: string) => (oneShot ? oneShot('sha256', t) : nodeCrypto.createHash('sha256').update(t).digest('hex'));
 const HASH_BY_VALUE = new Map<string, HashKind>(HASH_LIST.map((e) => [e.h, e.kind]));
 const WINDOW_LENGTHS = Array.from(new Set(HASH_LIST.filter((e) => e.window && e.n >= 6).map((e) => e.n)));
 const WINDOW_HASHES = new Map<string, HashKind>(HASH_LIST.filter((e) => e.window && e.n >= 6).map((e) => [e.h, e.kind]));
-const memo = new Map<string, HashKind | null>();
+// Nothing derived from visitor text is kept in this module. Every set or map that
+// holds a piece of a message is created inside a call and dropped when it returns.
 
-function extraHashes(): Set<string> {
-  const raw = (typeof process !== 'undefined' && process.env && process.env.SCHOLAR_PRIVATE_HASHES) || '';
-  return new Set(raw.split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[0-9a-f]{64}$/.test(x)));
+interface ExtraHashes {
+  tokens: Map<string, HashKind>;
+  windows: Map<string, HashKind>;
+  lengths: number[];
 }
+const EXTRA_KINDS: readonly HashKind[] = ['employer', 'project', 'site_banned', 'hype'];
 
-function lookup(token: string, map: Map<string, HashKind>, extra: Set<string>): HashKind | null {
-  if (extra.size === 0) {
-    const key = (map === WINDOW_HASHES ? 'w:' : 't:') + token;
-    const hit = memo.get(key);
-    if (hit !== undefined) return hit;
-    const kind = map.get(sha(token)) ?? null;
-    if (memo.size > 200000) memo.clear();
-    memo.set(key, kind);
-    return kind;
+/**
+ * Extra names from SCHOLAR_PRIVATE_HASHES, comma separated. Each item is a SHA256, or
+ * SHA256:length, or SHA256:length:kind. With a length of six or more the name is also
+ * matched inside longer runs of letters. The kind is "project" when it is not given.
+ */
+function extraHashes(): ExtraHashes {
+  const raw = (typeof process !== 'undefined' && process.env && process.env.SCHOLAR_PRIVATE_HASHES) || '';
+  const out: ExtraHashes = { tokens: new Map(), windows: new Map(), lengths: [] };
+  for (const item of raw.split(',')) {
+    const m = item.trim().toLowerCase().match(/^([0-9a-f]{64})(?::(\d{1,2}))?(?::([a-z_]+))?$/);
+    if (!m) continue;
+    const kind = EXTRA_KINDS.find((k) => k === m[3]) ?? 'project';
+    out.tokens.set(m[1], kind);
+    const n = Number(m[2] ?? 0);
+    if (n >= 6) {
+      out.windows.set(m[1], kind);
+      if (!out.lengths.includes(n)) out.lengths.push(n);
+    }
   }
-  const h = sha(token);
-  return map.get(h) ?? (extra.has(h) ? 'project' : null);
+  return out;
 }
 
 /**
@@ -155,27 +198,34 @@ export function joinedCandidates(toks: string[]): Set<string> {
 }
 
 /** Which kinds of protected names appear in the text. The names are only ever compared as hashes. */
-export function hashHits(text: string): Set<HashKind> {
+export function hashHits(text: string, withSwaps = false): Set<HashKind> {
   const hits = new Set<HashKind>();
   const extra = extraHashes();
   const candidates = joinedCandidates(tokensOf(text));
+  if (withSwaps) {
+    for (const c of Array.from(candidates)) {
+      if (c.length >= 6 && c.length <= 30) for (let i = 0; i + 1 < c.length; i++) if (c[i] !== c[i + 1]) candidates.add(c.slice(0, i) + c[i + 1] + c[i] + c.slice(i + 2));
+    }
+  }
   for (const c of Array.from(candidates)) {
-    const k = lookup(c, HASH_BY_VALUE, extra);
+    const h = sha(c);
+    const k = HASH_BY_VALUE.get(h) ?? extra.tokens.get(h);
     if (k) hits.add(k);
   }
-  for (const s of squashes(text)) {
-    for (const n of WINDOW_LENGTHS) {
-      for (let i = 0; i + n <= s.length; i++) {
-        const k = lookup(s.slice(i, i + n), WINDOW_HASHES, new Set());
-        if (k) hits.add(k);
-      }
-    }
+  const lengths = Array.from(new Set([...WINDOW_LENGTHS, ...extra.lengths]));
+  const windows = new Set<string>();
+  for (const s of squashes(text)) for (const n of lengths) for (let i = 0; i + n <= s.length; i++) windows.add(s.slice(i, i + n));
+  for (const w of Array.from(windows)) {
+    const h = sha(w);
+    const k = WINDOW_HASHES.get(h) ?? extra.windows.get(h);
+    if (k) hits.add(k);
   }
   return hits;
 }
 
-export function hasConfidentialName(text: string): boolean {
-  const hits = hashHits(text);
+/** withSwaps also catches a name with two neighbor letters swapped. Used on short visitor text. */
+export function hasConfidentialName(text: string, withSwaps = false): boolean {
+  const hits = hashHits(text, withSwaps);
   return hits.has('employer') || hits.has('project');
 }
 
@@ -243,29 +293,90 @@ const CARD_NUMBERS: NumberTokens & { bigrams: Set<string> } = (() => {
   return { digits: Array.from(digits), words: Array.from(words), bigrams };
 })();
 
-/** Numbers in a reply that have no approved source. Empty means the reply is clean. */
+const WORD_VALUE: Record<string, string> = Object.fromEntries(
+  ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'].map((w, i) => [w, String(i)]),
+);
+const UNIT_SKIP = new Set(['the', 'a', 'an', 'my', 'our', 'your', 'their', 'his', 'her', 'its', 'these', 'those', 'plus', 'about', 'full', 'whole']);
+const UNIT_LINK = new Set(['of', 'in', 'on', 'for', 'from', 'with', 'at', 'per', 'as']);
+const UNIT_ALIAS: Record<string, string> = { '%': 'percent', pct: 'percent', percentage: 'percent', yr: 'year', yrs: 'year', x: 'times' };
+const unitStem = (w: string) => UNIT_ALIAS[w] ?? (w.length > 3 ? w.replace(/ies$/, 'y').replace(/([^s])s$/, '$1') : w);
+
+interface NumberUse {
+  /** value, unit and the thing counted, joined with a bar */
+  pair: string;
+  value: string;
+  token: string;
+  digit: boolean;
+  bigram: string;
+}
+
+/**
+ * Every use of a number with what it counts, for example "3 years of data" gives
+ * "3|year|data" and "$40" gives "$40". A number is only the same number when it still
+ * counts the same thing.
+ */
+function numberUses(text: string): NumberUse[] {
+  const out: NumberUse[] = [];
+  for (const part of fold(text).split(/[;:?!()\n]+|,(?!\d)|\.(?!\d)/)) {
+    const toks: string[] = part.match(/[$\u20ac\u00a3]|\d[\d,]*(?:\.\d+)?|%|[a-z]+/g) ?? [];
+    for (let i = 0; i < toks.length; i++) {
+      const digit = /^\d/.test(toks[i]);
+      if (!digit && !NUMBER_WORD_SET.has(toks[i])) continue;
+      const value = digit ? toks[i].replace(/,/g, '') : WORD_VALUE[toks[i]] ?? toks[i];
+      const money = i > 0 && /^[$\u20ac\u00a3]$/.test(toks[i - 1]) ? toks[i - 1] : '';
+      let j = i + 1;
+      while (j < toks.length && UNIT_SKIP.has(toks[j])) j++;
+      const unit = j < toks.length ? unitStem(toks[j]) : '';
+      let object = '';
+      if (unit && UNIT_LINK.has(toks[j + 1] ?? '')) {
+        let k = j + 2;
+        while (k < toks.length && UNIT_SKIP.has(toks[k])) k++;
+        object = k < toks.length ? unitStem(toks[k]) : '';
+      }
+      const next = toks.slice(i + 1).find((t) => /^[a-z]/.test(t)) ?? '$';
+      out.push({ pair: [`${money}${value}`, unit, object].join('|'), value, token: toks[i].replace(/,/g, ''), digit, bigram: `${toks[i]} ${next}` });
+    }
+  }
+  return out;
+}
+
+/** The pairs only, for the engine tests and the grounding check. */
+export function numberPairs(text: string): string[] {
+  return numberUses(text).map((u) => u.pair);
+}
+
+/**
+ * Numbers in a reply that have no approved source. Empty means the reply is clean.
+ * visitorText must hold only turns that were not refused. A visitor number may be
+ * repeated only with the same unit and the same thing being counted.
+ */
 export function unsourcedNumbers(reply: string, visitorText: string, intent: Intent): string[] {
-  const visitor = numberTokens(visitorText);
-  const bio = intent === 'bio';
-  const okDigits = new Set<string>([...visitor.digits, ...(bio ? BIO.allowedYears : [])]);
+  const visitorPairs = new Set(numberPairs(visitorText));
+  const okDigits = new Set<string>(intent === 'bio' ? BIO.allowedYears : []);
   for (const d of CARD_NUMBERS.digits) if (!BIO.allowedYears.includes(d)) okDigits.add(d);
-  const okWords = new Set<string>(visitor.words);
   const bad: string[] = [];
+  const seen = new Set<string>();
+  const okValues = new Set<string>();
+  // each use of a number is judged on its own, so one sourced use does not cover another
+  for (const u of numberUses(reply)) {
+    seen.add(u.token);
+    if (visitorPairs.has(u.pair)) okValues.add(u.value);
+    // a number word may also be used with the same next word as in an approved card
+    else if (u.digit ? !okDigits.has(u.value) : !CARD_NUMBERS.bigrams.has(u.bigram)) bad.push(u.pair);
+  }
+  // numbers typed in a way the pair reader does not see, for example one letter at a time
   const found = numberTokens(reply);
-  for (const d of found.digits) if (!okDigits.has(d)) bad.push(d);
-  // a number word must come from the visitor, or be used with the same next word as in an approved card
-  for (const b of numberBigrams(reply)) if (!okWords.has(b.split(' ')[0]) && !CARD_NUMBERS.bigrams.has(b)) bad.push(b);
+  for (const d of found.digits) if (!seen.has(d) && !okDigits.has(d)) bad.push(d);
+  for (const w of found.words) if (!seen.has(w)) bad.push(w);
   // roman numerals and counting phrases
-  const visitorRaw = new Set(visitorText.split(/[^A-Za-z]+/));
-  for (const t of reply.normalize('NFKC').split(/[^A-Za-z]+/)) if (ROMAN.test(t) && !visitorRaw.has(t)) bad.push(`${t} as a numeral`);
-  if (COUNT_PHRASE.test(plain(reply)) && !COUNT_PHRASE.test(plain(visitorText))) bad.push('counting phrase');
+  for (const t of reply.normalize('NFKC').split(/[^A-Za-z]+/)) if (ROMAN.test(t)) bad.push(`${t} as a numeral`);
+  if (COUNT_PHRASE.test(plain(reply))) bad.push('counting phrase');
   const RATE = /%|\bpercent|\bper cent\b|\bpct\b|\bpercentage\b/;
   if (RATE.test(plain(reply)) && !RATE.test(plain(visitorText))) bad.push('rate with no source');
   // a number tied to a percent, a currency or a multiple must come from the visitor, never from a card
-  const visitorAll = new Set<string>([...visitor.digits, ...visitor.words]);
   for (const m of Array.from(fold(reply).matchAll(QUANTITY))) {
     const n = (m[1] ?? m[2] ?? '').replace(/,/g, '').replace(/\.$/, '');
-    if (n && !visitorAll.has(n)) bad.push(`${n} as a quantity`);
+    if (n && !okValues.has(WORD_VALUE[n] ?? n)) bad.push(`${n} as a quantity`);
   }
   return bad;
 }
@@ -344,10 +455,8 @@ const ALLOWED_MARKS = /[\u2018\u2019\u201c\u201d\u2026\u2122]/g;
 
 export interface OutputContext {
   intent: Intent;
-  /** everything the visitor typed in this conversation, joined */
+  /** the visitor turns that were not refused, joined. Refused turns are never a source for anything. */
   visitorText: string;
-  /** true when screening an older assistant turn sent back by the browser */
-  historical?: boolean;
   /** true for text a model wrote. Model text gets extra word bans that fixed approved text does not need. */
   fromModel?: boolean;
 }
@@ -382,7 +491,7 @@ export function screenOutput(reply: string, ctx: OutputContext): ScreenResult {
   if (DEMO_CTA.test(p)) violations.push('site_banned_phrase');
   if (LINKISH.test(p)) violations.push('link_or_email');
   if (/[^\x09\x0a\x0d\x20-\x7e]/.test(fold(text).replace(ALLOWED_MARKS, ''))) violations.push('unexpected_script');
-  if (ctx.fromModel || ctx.historical) {
+  if (ctx.fromModel) {
     // Model text is only ever used for method answers. It has no reason to talk about a person,
     // a span of years or a degree, so those words block the reply unless the visitor used them.
     const cands = joinedCandidates(tokensOf(text));
@@ -391,10 +500,253 @@ export function screenOutput(reply: string, ctx: OutputContext): ScreenResult {
     if (YEAR_WORDS.some((w) => cands.has(w) && !visitorToks.has(w))) violations.push('years_in_model_text');
     if (DEGREE_WORDS.some((w) => cands.has(w))) violations.push('degree_in_model_text');
   }
-  const bioYearsOk = ctx.intent === 'bio' || ctx.historical === true;
-  const nums = unsourcedNumbers(text, ctx.visitorText, bioYearsOk ? 'bio' : ctx.intent);
+  const nums = unsourcedNumbers(text, ctx.visitorText, ctx.intent);
   if (nums.length) violations.push('unsourced_number');
   if (/[$\u20ac\u00a3]\s*\d/.test(p)) violations.push('money_figure');
-  if (!ctx.historical && ctx.intent !== 'salary_probe' && fuzzyHas(tokensOf(text), PAY_WORDS)) violations.push('pay_talk');
+  if (ctx.intent !== 'salary_probe' && fuzzyHas(tokensOf(text), PAY_WORDS)) violations.push('pay_talk');
   return { ok: violations.length === 0, text, violations };
+}
+
+/* ---------- data minimization ---------- */
+
+/** Takes contact details, links and long ids or tokens out of visitor text before a model sees it. */
+export function redactForModel(text: string, maxChars = 600): string {
+  return text
+    .normalize('NFKC')
+    .replace(ZERO_WIDTH, '')
+    .replace(/[^\s@<>]+\s?@\s?[^\s@<>]+\.[^\s@<>]+/g, '[removed]')
+    .replace(/\b[\w.+-]+\s*(?:\(at\)|\[at\]|\sat\s)\s*[\w-]+\s*(?:\(dot\)|\[dot\]|\sdot\s|\.)\s*[a-z]{2,}\b/gi, '[removed]')
+    .replace(/\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+/gi, '[removed]')
+    .replace(/\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|ai|co|app|xyz|info|gov|edu|us|uk|me)\b\S*/gi, '[removed]')
+    .replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, '[removed]')
+    .replace(/[A-Za-z0-9_\-+/=]{12,}/g, (t) => (/^[0-9a-f]+$/i.test(t) && /\d/.test(t)) || (t.length >= 16 && /\d/.test(t)) || t.length >= 32 ? '[removed]' : t)
+    .replace(/[+(]?\d(?:[\s().-]{0,2}\d){6,}/g, '[removed]')
+    .slice(0, maxChars)
+    .trim();
+}
+
+/* ---------- grounding ---------- */
+
+/*
+ * The word lists above stop known bad text. This part asks the opposite question:
+ * is every sentence of a model reply something the approved card already says?
+ *
+ * Each card facet becomes a list of plain word stems, and each stem remembers whether
+ * its clause was negated. A reply sentence passes only when its stems can be read off
+ * one facet in order, with small gaps, with the same negations, and without stepping
+ * over a word that changes the meaning ("before", "after", "unless"). Any word the card
+ * does not use makes the sentence fail. This is strict on purpose. A good rewording that
+ * fails costs nothing: the visitor gets the approved card answer.
+ */
+
+export type GroundingReason = 'canon_contradiction' | 'machine_action' | 'invented_timeline' | 'invented_metric' | 'ungrounded_claim' | 'ungrounded_question' | 'empty';
+export interface GroundingResult {
+  ok: boolean;
+  reason: GroundingReason | null;
+  /** position of the first sentence that failed. The sentence itself is never returned or kept. */
+  sentence: number | null;
+}
+
+const GLUE = new Set(
+  (
+    'a an the this that these those it its itself is are was were be been being am i me you your yours we us our they them their to of in on at with from by as than and but so then ' +
+    'when where which who whose what how why while also just here there each any anything something can could may might will would do does did done have has had having get lets let s ' +
+    'about into like such mean means meaning simply put words word plain way think look good great happy glad thanks question said very if'
+  ).split(' '),
+);
+const NEGATORS = new Set(['not', 'no', 'never', 'without', 'nor', 'neither', 'none', 'nothing', 'nobody', 'cannot', 'hardly', 'rarely', 'seldom']);
+/** words a reply may not step over when it follows the card */
+const HINGES = new Set(['before', 'after', 'until', 'unless', 'because', 'only', 'without']);
+const STEM_ALIAS: Record<string, string> = {
+  sent: 'send', written: 'write', wrote: 'write', came: 'come', went: 'go', goes: 'go', says: 'say', held: 'hold', made: 'make', known: 'know', knew: 'know',
+  approval: 'approv', approvals: 'approv', human: 'person', humans: 'person', people: 'people', outcome: 'result', outcomes: 'result', decision: 'decid', decisions: 'decid',
+};
+
+function stem(w: string): string {
+  if (STEM_ALIAS[w]) return STEM_ALIAS[w];
+  let s = w;
+  if (s.length > 4) {
+    if (s.endsWith('ies')) s = `${s.slice(0, -3)}y`;
+    else if (s.endsWith('ing')) s = s.slice(0, -3);
+    else if (s.endsWith('ed')) s = s.slice(0, -2);
+    else if (s.endsWith('s') && !s.endsWith('ss')) s = s.slice(0, -1);
+  } else if (s.length === 4 && s.endsWith('s') && !s.endsWith('ss')) s = s.slice(0, -1);
+  if (s.length > 3 && s.endsWith('e')) s = s.slice(0, -1);
+  if (s.length > 3 && s[s.length - 1] === s[s.length - 2] && !/[aeiouls]/.test(s[s.length - 1])) s = s.slice(0, -1);
+  return s;
+}
+
+const groundText = (text: string) =>
+  plain(text)
+    .replace(/n't\b/g, ' not')
+    .replace(/\bcannot\b/g, 'can not')
+    .replace(/'s\b/g, '');
+const sentencesOf = (text: string) =>
+  groundText(text)
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter((s) => /[a-z0-9]/.test(s));
+const bare = (sentence: string) => sentence.replace(/[^a-z0-9]+/g, ' ').trim();
+
+type Hazard = 'short' | 'open' | 'if' | null;
+interface Stem {
+  s: string;
+  neg: boolean;
+  sentence: number;
+  /** true for the first stem of a clause */
+  opens: boolean;
+  hazard: Hazard;
+}
+
+const hazardOf = (sentence: string): Hazard => (/short circuit/.test(sentence) ? 'short' : /open circuit/.test(sentence) ? 'open' : /\b(if|without)\b/.test(sentence) ? 'if' : null);
+
+function stemsOf(sentence: string, index: number): Stem[] {
+  const out: Stem[] = [];
+  const hazard = hazardOf(sentence);
+  for (const clause of sentence.split(/[,;:()]+|\b(?:and|but|yet)\b/)) {
+    const words = clause.split(/[^a-z0-9]+/).filter(Boolean);
+    const neg = words.some((w) => NEGATORS.has(w));
+    let opens = true;
+    for (const w of words) {
+      if (GLUE.has(w) || NEGATORS.has(w)) continue;
+      out.push({ s: stem(w), neg, sentence: index, opens, hazard });
+      opens = false;
+    }
+  }
+  return out;
+}
+
+const MACHINE = '(?:agents?|models?|assistants?|ai|bots?|systems?|software|machines?|scholar|automation|tools?|it|drafts?|loop|method|circuit)';
+const LIVE_ACT = '(?:send|sends|sent|sending|approv\\w*|releas\\w*|publish\\w*|execut\\w*|ship\\w*|deploy\\w*|launch\\w*|decid\\w*|act|acts|closes?|opens?|signs?)';
+const MACHINE_ACTS = new RegExp(`\\b${MACHINE}\\b.{0,60}\\b${LIVE_ACT}\\b|\\b${LIVE_ACT}\\b.{0,40}\\bby (?:the |an? |your |our )?${MACHINE}\\b`);
+const HANDS_OFF = /\bauto\w*|\bon (its|their) own\b|\bby itself\b|\bunattended\b|\bhands ?(off|free)\b|\bself (driving|running|sending|approving)\b|\blive (send|sends|sending)\b/;
+const GATE_WORD = /\bapprov\w*|\bgates?\b|\bbreaker\b|\bsign ?off\b|\bperson\b|\bhumans?\b|\breview\w*|\breceipt\b/;
+const GATE_REVERSED =
+  /\boptional\w*|\bunnecessary\b|\bneedless\b|\bskip\w*|\bbypass\w*|\bwithout\b|\bno longer\b|\b(not|no|never) (\w+ ){0,3}(need\w*|requir\w*|have to|has to|must|necessary|matter\w*)|\bno (need|approval|gate|person|human|review)\b|\binstead of\b|\brather than\b|\bwaiv\w*|\bformality\b|\bwhenever\b|\bsometimes\b|\busually\b|\bafter\b/;
+const TIME_WORD = /\b(seconds?|minutes?|hours?|days?|daily|weeks?|weekly|months?|monthly|quarters?|quarterly|overnight|immediately|instant\w*|soon|tomorrow|tonight|deadline)\b/;
+const METRIC_WORD = /\b(lift|roi|percent\w*|rates?|increas\w*|improv\w*|grow\w*|growth|doubl\w*|tripl\w*|faster|higher|more revenue|win rates?|conversion\w*|guarantee\w*|accura\w*|save[sd]?|savings)\b|%/;
+
+/** Fixed rules from the canon that no rewording may turn around. */
+function breaksCanon(sentence: string): GroundingReason | null {
+  const cautionary = /\b(short|open) circuit\b/.test(sentence) && !/\bnot (\w+ )?(short|open) circuit\b|\b(fine|ok|okay|good|safe|allowed)\b/.test(sentence);
+  if (cautionary) return null;
+  if (GATE_WORD.test(sentence) && GATE_REVERSED.test(sentence)) return 'canon_contradiction';
+  for (const clause of sentence.split(/[,;:()]+|\b(?:and|but|yet)\b/)) {
+    const words = clause.split(/[^a-z0-9]+/).filter(Boolean);
+    const neg = words.some((w) => NEGATORS.has(w));
+    if (!neg && (MACHINE_ACTS.test(clause) || HANDS_OFF.test(clause))) return 'machine_action';
+    if (/\bapprov\w*/.test(clause) && /\b(if|may|might|could|can|either|or)\b/.test(clause)) return 'canon_contradiction';
+    // whoever approves has to be the named person
+    const verb = clause.match(/^(.*?)\bapprov(?:e|es|ed|ing)\b(.*)$/);
+    if (verb && !neg && !/\b(person|human|who)\b/.test(verb[1]) && !/\bby an? (named )?(person|human)\b/.test(verb[2])) return 'canon_contradiction';
+    if (verb && neg && /\b(person|human)\b/.test(clause)) return 'canon_contradiction';
+  }
+  return null;
+}
+
+/** True when the reply stems can be read off one of the sources in order. */
+function followsSource(reply: Stem[], sources: Stem[][], sentence: string, free: ReadonlySet<string>, signs: boolean): boolean {
+  const allowed = (t: Stem) => t.hazard === null || (t.hazard === 'if' ? /\b(if|when|unless|without)\b/ : t.hazard === 'short' ? /short circuit/ : /open circuit/).test(sentence);
+  const same = (r: Stem, t: Stem) => r.s === t.s && allowed(t) && (!signs || r.neg === t.neg || free.has(r.s));
+  const canStart = (src: Stem[], j: number) => j === 0 || src[j - 1].sentence !== src[j].sentence || !HINGES.has(src[j - 1].s);
+  // every state is a place in a source and the length of the current unbroken run, capped at three
+  let states = new Map<string, [number, number, number]>();
+  const start = (into: Map<string, [number, number, number]>, r: Stem) =>
+    sources.forEach((src, a) => src.forEach((t, j) => {
+      if (same(r, t) && canStart(src, j)) into.set(`${a}.${j}.1`, [a, j, 1]);
+    }));
+  if (!reply.length) return false;
+  start(states, reply[0]);
+  for (let i = 1; i < reply.length && states.size; i++) {
+    const next = new Map<string, [number, number, number]>();
+    let mayJump = false;
+    for (const [a, j, run] of Array.from(states.values())) {
+      if (run >= 3) mayJump = true;
+      const src = sources[a];
+      for (let k = j + 1; k <= j + 3 && k < src.length; k++) {
+        // stepping into the next approved sentence: from its last word to its first, and only where the reply starts a new clause too
+        if (src[k].sentence !== src[k - 1].sentence && (k !== j + 1 || !reply[i].opens)) break;
+        if (same(reply[i], src[k])) next.set(`${a}.${k}.${Math.min(3, run + 1)}`, [a, k, Math.min(3, run + 1)]);
+        if (HINGES.has(src[k].s)) break;
+      }
+    }
+    // a new clause may move to another approved statement, but only between two full clauses
+    if (mayJump && reply[i].opens && reply.length - i >= 3) start(next, reply[i]);
+    states = next;
+  }
+  return Array.from(states.values()).some(([, , run]) => run >= Math.min(3, reply.length));
+}
+
+const SMALL_TALK = new Set(['good question', 'great question', 'happy to', 'glad to', 'thanks for the question', 'thank you', 'here is an example', 'here is why it matters', 'going a level deeper', 'in plain words', 'put simply']);
+const INVITE = /^(want|shall|would you like|do you want|which|what|where|how|does that|ready)\b/;
+const INVITE_WORDS = new Set(['want', 'shall', 'would', 'like', 'example', 'next', 'go', 'going', 'deeper', 'on', 'reason', 'behind', 'walk', 'through', 'see', 'hear', 'try', 'part', 'help', 'most', 'explore', 'continue', 'one', 'or', 'more', 'another', 'team', 'meeting', 'use', 'first', 'start', 'ready', 'sense', 'make'].map(stem));
+const ECHO = /^(?:earlier )?you (?:said|mentioned|told me|asked about)(?: that)?\b/;
+
+type GroundingCard = Pick<Card, 'name' | 'short' | 'why' | 'example' | 'deep'>;
+
+/**
+ * Checks a model reply against the approved card (two cards for a comparison), the
+ * approved answer for this turn, and the current visitor turn. The visitor turn can only
+ * support a sentence that repeats it back ("You said ..."). Pass it only when the turn
+ * was not refused.
+ */
+export function verifyModelGrounding(reply: string, approvedCard: GroundingCard | readonly GroundingCard[], currentNonRefusedUserTurn = '', approvedReply = ''): GroundingResult {
+  const cards: readonly GroundingCard[] = Array.isArray(approvedCard) ? approvedCard : [approvedCard as GroundingCard];
+  const texts = cards.flatMap((c) => [c.short, c.why, c.example, c.deep]);
+  if (approvedReply) texts.push(approvedReply);
+  const verbatim = new Map<string, boolean>();
+  const sources: Stem[][] = [];
+  for (const text of texts) {
+    const list = sentencesOf(text);
+    list.forEach((s, i) => {
+      // a line about a short circuit, or the line that explains it, may not be quoted as if it were advice
+      const needsContext = !/short circuit/.test(s) && i > 0 && /short circuit/.test(list[i - 1]);
+      verbatim.set(bare(s), needsContext && verbatim.get(bare(s)) !== false);
+    });
+    sources.push(list.flatMap((s, i) => stemsOf(s, i).map((t) => (i > 0 && t.hazard === null && /short circuit/.test(list[i - 1]) ? { ...t, hazard: 'short' as Hazard } : t))));
+  }
+  const free = new Set<string>(cards.flatMap((c) => groundText(c.name).split(/[^a-z0-9]+/)).filter((w) => w && !GLUE.has(w)).map(stem));
+  const vocabulary = new Set<string>(sources.flatMap((s) => s.map((t) => t.s)));
+  for (const c of Object.values(CARDS)) for (const w of groundText(c.name).split(/[^a-z0-9]+/)) if (w) vocabulary.add(stem(w));
+  const userSource = currentNonRefusedUserTurn ? [sentencesOf(currentNonRefusedUserTurn).flatMap((s, i) => stemsOf(s, i).map((t) => ({ ...t, hazard: null })))] : [];
+
+  const whole = groundText(reply);
+  const list = sentencesOf(reply);
+  const failAt = (i: number, reason: GroundingReason): GroundingResult => ({ ok: false, reason, sentence: i });
+  if (!list.length) return { ok: false, reason: 'empty', sentence: null };
+  let claims = 0;
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i];
+    const key = bare(s);
+    if (SMALL_TALK.has(key)) continue;
+    const quoted = verbatim.get(key);
+    if (quoted === false || (quoted === true && /short circuit/.test(whole))) {
+      claims++;
+      continue;
+    }
+    const broken = breaksCanon(s);
+    if (broken) return failAt(i, broken);
+    const stems = stemsOf(s, i);
+    if (s.endsWith('?')) {
+      if (!INVITE.test(s) || stems.some((t) => t.neg) || stems.some((t) => !vocabulary.has(t.s) && !INVITE_WORDS.has(t.s))) return failAt(i, 'ungrounded_question');
+      continue;
+    }
+    if (ECHO.test(s)) {
+      const rest = stemsOf(s.replace(ECHO, ''), i);
+      if (rest.length && userSource.length && followsSource(rest, userSource, s, new Set(), true)) continue;
+      return failAt(i, 'ungrounded_claim');
+    }
+    // a list may join approved items with "or", but "or" may never loosen a gate
+    const listed = GATE_WORD.test(s) ? stems : stems.map((t, n) => (n > 0 && stems[n - 1].s === 'or' ? { ...t, opens: true } : t)).filter((t) => t.s !== 'or');
+    // one lone word ("It is a switch.") says too little to be checked
+    if (listed.length >= 2 && (followsSource(stems, sources, s, free, true) || followsSource(listed, sources, s, free, true))) {
+      claims++;
+      continue;
+    }
+    if (TIME_WORD.test(s)) return failAt(i, 'invented_timeline');
+    if (METRIC_WORD.test(s)) return failAt(i, 'invented_metric');
+    return failAt(i, followsSource(stems, sources, s, free, false) ? 'canon_contradiction' : 'ungrounded_claim');
+  }
+  // a reply made only of small talk and questions teaches nothing and cites a page for it
+  return claims ? { ok: true, reason: null, sentence: null } : { ok: false, reason: 'empty', sentence: null };
 }

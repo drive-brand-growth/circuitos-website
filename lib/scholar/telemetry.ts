@@ -6,14 +6,19 @@
  * The Neon call is plain fetch. It has not been run against a live database.
  * This file is identical in both site repos (see SHARED.sha256).
  */
-import type { Intent, PolicyAction, SiteId } from './types';
+import type { FallbackReason } from './engine';
+import { normalizeApprovedPage } from './routes';
+import type { Intent, ModelTier, PolicyAction, SiteId } from './types';
 
 export const TELEMETRY_TIMEOUT_MS = 1500;
 
-export interface TurnRecord {
+export interface SessionRecord {
   sessionId: string;
   site: SiteId;
   entryPage: string;
+}
+export interface AgentTurnRecord {
+  sessionId: string;
   turnIndex: number;
   intent: Intent;
   action: PolicyAction;
@@ -21,7 +26,15 @@ export interface TurnRecord {
   mode: 'deterministic' | 'model';
   followUpResolved: boolean;
   guardBlocked: boolean;
-  latencyMs: number;
+  /** why a model reply was not used, from a fixed vocabulary. Null when none was dropped. */
+  fallbackReason: FallbackReason | null;
+  /** the model that was called last, or null when none was called */
+  modelId: string | null;
+  tier: ModelTier | null;
+  /** time to the first token. Null when no model text arrived. */
+  ttftMs: number | null;
+  /** the whole model call when there was one, otherwise the whole turn */
+  totalLatencyMs: number;
 }
 export type Outcome = 'resolved' | 'unresolved' | 'escalated' | 'lead_routed' | 'refused';
 export interface OutcomeRecord {
@@ -36,12 +49,15 @@ export interface GapRecord {
   gapKey: string;
 }
 export interface TelemetrySink {
-  recordTurn(r: TurnRecord): Promise<void>;
+  /** Has to finish before a turn or an outcome is written: both rows point at the session row. */
+  recordSession(r: SessionRecord): Promise<void>;
+  recordTurn(r: AgentTurnRecord): Promise<void>;
   recordOutcome(r: OutcomeRecord): Promise<void>;
   recordGap(r: GapRecord): Promise<void>;
 }
 
 export class NoopSink implements TelemetrySink {
+  async recordSession(): Promise<void> {}
   async recordTurn(): Promise<void> {}
   async recordOutcome(): Promise<void> {}
   async recordGap(): Promise<void> {}
@@ -84,22 +100,39 @@ export function neonRunner(databaseUrl: string | undefined, fetchImpl: typeof fe
   };
 }
 
-const cleanPage = (page: string) => page.replace(/[^a-zA-Z0-9/_-]/g, '').slice(0, 100) || '/';
+const ms = (n: number | null) => (n === null || !Number.isFinite(n) ? null : Math.min(2147483647, Math.max(0, Math.round(n))));
+
+/** The SQL runner for this environment, or null when telemetry is off or DATABASE_URL is missing or unusable. */
+export function runnerFromEnv(env: Record<string, string | undefined> = process.env, fetchImpl: typeof fetch = fetch): SqlRunner | null {
+  return env.SCHOLAR_TELEMETRY_ENABLED === 'true' ? neonRunner(env.DATABASE_URL, fetchImpl) : null;
+}
+
+/**
+ * Writes one agent_turns row, with time to first token and total latency. Gives false and
+ * does nothing when there is no database. The session row must already exist.
+ */
+export async function recordAgentTurn(r: AgentTurnRecord, run: SqlRunner | null = runnerFromEnv()): Promise<boolean> {
+  if (!run) return false;
+  await run(
+    'insert into agent_turns (session_id, turn_index, intent, action, rule_id, mode, follow_up_resolved, guard_blocked, fallback_reason, model_id, tier, ttft_ms, total_latency_ms) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)',
+    [r.sessionId, r.turnIndex, r.intent, r.action, r.ruleId, r.mode, r.followUpResolved, r.guardBlocked, r.fallbackReason, r.modelId, r.tier, ms(r.ttftMs), ms(r.totalLatencyMs) ?? 0],
+  );
+  return true;
+}
 
 export class NeonHttpSink implements TelemetrySink {
   private readonly run: SqlRunner;
   constructor(run: SqlRunner) {
     this.run = run;
   }
-  async recordTurn(r: TurnRecord): Promise<void> {
+  async recordSession(r: SessionRecord): Promise<void> {
     await this.run(
       'insert into agent_sessions (id, site, started_at, last_turn_at, turn_count, entry_page) values ($1, $2, now(), now(), 1, $3) on conflict (id) do update set last_turn_at = now(), turn_count = agent_sessions.turn_count + 1',
-      [r.sessionId, r.site, cleanPage(r.entryPage)],
+      [r.sessionId, r.site, normalizeApprovedPage(r.entryPage, r.site)],
     );
-    await this.run(
-      'insert into agent_turns (session_id, turn_index, intent, action, rule_id, mode, follow_up_resolved, guard_blocked, latency_ms) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
-      [r.sessionId, r.turnIndex, r.intent, r.action, r.ruleId, r.mode, r.followUpResolved, r.guardBlocked, Math.round(r.latencyMs)],
-    );
+  }
+  async recordTurn(r: AgentTurnRecord): Promise<void> {
+    await recordAgentTurn(r, this.run);
   }
   async recordOutcome(r: OutcomeRecord): Promise<void> {
     await this.run('insert into intent_outcomes (session_id, intent, outcome) values ($1, $2, $3)', [r.sessionId, r.intent, r.outcome]);
@@ -116,9 +149,33 @@ type Env = Record<string, string | undefined>;
 
 /** Off unless SCHOLAR_TELEMETRY_ENABLED is "true" and DATABASE_URL is a usable Neon string. */
 export function sinkFromEnv(env: Env = process.env, fetchImpl: typeof fetch = fetch): TelemetrySink {
-  if (env.SCHOLAR_TELEMETRY_ENABLED !== 'true') return new NoopSink();
-  const run = neonRunner(env.DATABASE_URL, fetchImpl);
+  const run = runnerFromEnv(env, fetchImpl);
   return run ? new NeonHttpSink(run) : new NoopSink();
+}
+
+export interface TurnEvents {
+  session: SessionRecord;
+  turn: AgentTurnRecord;
+  outcome: OutcomeRecord;
+  gap: GapRecord | null;
+}
+
+/**
+ * Everything one chat turn writes, strictly in order: the session row first, then the turn
+ * and the outcome that point at it. If the session write fails, those two are not tried.
+ * The gap count stands on its own, so it is written either way.
+ */
+export async function recordTurnEvents(sink: TelemetrySink, e: TurnEvents): Promise<void> {
+  try {
+    await sink.recordSession(e.session);
+    try {
+      await sink.recordTurn(e.turn);
+    } finally {
+      await sink.recordOutcome(e.outcome);
+    }
+  } finally {
+    if (e.gap) await sink.recordGap(e.gap);
+  }
 }
 
 /**

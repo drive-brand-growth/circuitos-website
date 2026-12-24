@@ -7,8 +7,9 @@
  * policy row or a prompt. A person makes that change in a reviewed code change.
  * This file is identical in both site repos (see SHARED.sha256).
  */
-import { rankByShortfall, type Posterior } from './posterior';
-import type { SiteId } from './types';
+import { posteriorFor, rankByShortfall, type Posterior } from './posterior';
+import type { Outcome } from './telemetry';
+import type { Intent, SiteId } from './types';
 
 export type ProposalKind = 'knowledge_card' | 'flow' | 'routing';
 export type DmnGrade = 'GOOD' | 'WATCH' | 'BAD';
@@ -103,4 +104,40 @@ export function draftsFromPosteriors(list: Posterior[], limit = 3): Proposal[] {
         evidence: { trials: r.posterior.trials, successes: r.posterior.successes, posteriorMean: r.mean, expectedShortfall: r.expectedShortfall },
       }),
     );
+}
+
+/** One intent_outcomes row joined with its session's site. */
+export interface OutcomeRow {
+  site: SiteId;
+  intent: Intent;
+  outcome: Outcome;
+}
+
+const WORKED: ReadonlySet<Outcome> = new Set<Outcome>(['resolved', 'lead_routed']);
+
+/** Counts outcomes per site and intent. Refusals are the policy working as written, so they are neither a success nor a failure. */
+export function posteriorsFromOutcomes(outcomes: readonly OutcomeRow[]): Posterior[] {
+  const counts = new Map<string, { site: SiteId; intent: Intent; trials: number; successes: number }>();
+  for (const o of outcomes) {
+    if (o.outcome === 'refused') continue;
+    const key = `${o.site}|${o.intent}`;
+    const c = counts.get(key) ?? { site: o.site, intent: o.intent, trials: 0, successes: 0 };
+    c.trials++;
+    if (WORKED.has(o.outcome)) c.successes++;
+    counts.set(key, c);
+  }
+  return Array.from(counts.values()).map((c) => posteriorFor(c.site, c.intent, 'chat', c.successes, c.trials));
+}
+
+/**
+ * Offline step, run by a person on exported rows. No route calls it. Turns outcome counts
+ * into draft proposals for the weakest flows, worst first. A flow needs enough turns to
+ * mean something and at least one turn that did not work. The result is always drafts.
+ */
+export function aggregateTelemetryToProposals(outcomes: readonly OutcomeRow[], options: { minTrials?: number; limit?: number } = {}): Proposal[] {
+  const minTrials = options.minTrials ?? 20;
+  return draftsFromPosteriors(
+    posteriorsFromOutcomes(outcomes).filter((p) => p.trials >= minTrials && p.successes < p.trials),
+    options.limit ?? 3,
+  );
 }

@@ -316,6 +316,8 @@ export const REPLIES = deepFreeze({
     'The public contact path is the best way to reach Noel. This site lists no packages and no prices. If there is work to do together, the scope is agreed in writing after the conversation.',
   booth:
     'Booth and vendor spots are not something these pages cover. The contact path below reaches Noel, and a person will answer you.',
+  special:
+    'That one is for a person, not for these pages. The contact path below reaches Noel, so say what you have in mind and a person will read it.',
   smalltalk: 'Glad you are here. Ask me anything about The Circuit Method, for example what Signal means or how a forecast gets scored.',
   thanks: 'You are welcome. If another question comes up about the method, I am here.',
   clarifyOpen: 'Happy to. Which part do you mean: the Five Laws as a whole, or one of them, such as Signal or Breaker?',

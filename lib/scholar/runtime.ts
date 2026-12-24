@@ -5,7 +5,7 @@
  */
 import type { GhlPort } from './ghl-sync';
 import { modelFromEnv } from './model';
-import { NoopSink, neonRunner, sinkFromEnv, type TelemetrySink } from './telemetry';
+import { NoopSink, runnerFromEnv, sinkFromEnv, type TelemetrySink } from './telemetry';
 import { NoopThreadStore, SqlThreadStore, type ThreadStore } from './threads';
 import type { ModelFn } from './types';
 
@@ -39,7 +39,7 @@ export function getRuntime(env: Env = process.env, ghlFactory?: () => GhlPort | 
     model = null;
   }
   let store: ThreadStore;
-  const run = env.SCHOLAR_TELEMETRY_ENABLED === 'true' ? neonRunner(env.DATABASE_URL) : null;
+  const run = runnerFromEnv(env);
   if (run) store = new SqlThreadStore(run);
   else store = memoryStore ?? (memoryStore = new NoopThreadStore());
   let ghl: GhlPort | null = null;

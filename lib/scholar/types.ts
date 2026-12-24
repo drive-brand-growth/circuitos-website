@@ -90,11 +90,24 @@ export interface ConversationState {
   role: RoleKey | null;
   meeting: MeetingKey | null;
   answeredTurns: number;
+  /** a booth, vendor spot or sponsorship request was made earlier in this conversation */
   boothVendor: boolean;
+  /** the latest visitor turn itself makes that request. This is the only thing that may copy the vendor contact. */
+  boothNow: boolean;
+  /** a personal, special or unusual request was made. A person handles it. */
+  specialRequest: boolean;
 }
+
+/** scholar: ordinary answers. fast: short follow ups. strong: comparisons and deep answers. fallback: used when the first model fails. */
+export type ModelTier = 'scholar' | 'fast' | 'strong' | 'fallback';
 
 export type ModelFn = (input: {
   system: string;
   messages: ChatTurn[];
   signal?: AbortSignal;
+  tier?: ModelTier;
+  /** told which model is answering, before its first token */
+  onModel?: (info: { modelId: string; tier: ModelTier }) => void;
+  /** told once, when the first piece of text arrives */
+  onFirstToken?: () => void;
 }) => Promise<string | null>;

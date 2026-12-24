@@ -21,7 +21,9 @@ export const UI_COPY = Object.freeze({
   emailOffer: 'Want this sent to you? Leave your email.',
   emailLabel: 'Your email',
   emailSend: 'Send it to me',
-  emailThanks: 'Got it. A person reviews each note before it goes out.',
+  emailThanks: 'Saved. A person reviews each note before it goes out.',
+  emailNotSaved: 'Your note was not saved, so nobody will see it. Please use the contact link on this site instead.',
+  emailFailed: 'That did not go through, so nothing was saved. Please try again in a moment.',
   emailError: 'That email address does not look right.',
   footnote: 'AI assistant. Answers come from the public method pages.',
 });

@@ -33,10 +33,16 @@ function pageRef(site: SiteId, topic: TopicKey): string {
     : `The public page for this is ${card.pageTitle}, on The Circuit Method site.`;
 }
 
-export function buildFollowupDraft(input: { threadId: string; site: SiteId; summary: ThreadSummary; env?: Env; now?: string }): FollowupDraft {
+/** reply+<thread id>@<domain>, or null when the server has no reply domain. */
+export function replyAddress(threadId: string, env: Env): string | null {
+  return env.SCHOLAR_REPLY_DOMAIN ? normalEmail(`reply+${threadId}@${env.SCHOLAR_REPLY_DOMAIN}`) : null;
+}
+
+export function buildFollowupDraft(input: { threadId: string; site: SiteId; summary: ThreadSummary; env?: Env; now?: string; escalated?: boolean }): FollowupDraft {
   const { summary, site } = input;
   const env = input.env ?? {};
-  const special = summary.inquiry || summary.sensitive;
+  // a thread that already went to a person stays with a person
+  const special = summary.inquiry || summary.sensitive || summary.special || input.escalated === true;
   const route: FollowupDraft['route'] = special ? 'cira' : 'standard';
   const cardTopic: TopicKey | null = summary.topic !== 'general' && summary.topic !== 'booth_vendor' && summary.topic !== 'inquiry' ? summary.topic : null;
   const who = [summary.role ? `you work in ${summary.role}` : '', summary.meeting ? `you care about ${summary.meeting}` : ''].filter(Boolean).join(' and ');
@@ -46,6 +52,9 @@ export function buildFollowupDraft(input: { threadId: string; site: SiteId; summ
   if (summary.booth) {
     subject = 'Your question about a booth or vendor spot';
     lines.push('You asked in the site chat about a booth or vendor spot.', 'That is not something the method pages cover, so a person will answer you directly.');
+  } else if (summary.special) {
+    subject = 'Your request from the site chat';
+    lines.push('You left a personal request in the site chat.', 'That is one for a person, not for the method pages, so a person reads this thread and will answer you.');
   } else if (summary.inquiry) {
     subject = 'Your note about speaking, advisory or research work';
     lines.push(`You asked in the site chat about speaking, advisory or research work${cardTopic ? `, after we talked through ${CARDS[cardTopic].name}` : ''}.`);
@@ -69,7 +78,7 @@ export function buildFollowupDraft(input: { threadId: string; site: SiteId; summ
   if (draftViolations(draft).length) {
     draft = { subject: 'Your question about The Circuit Method', body: ['You asked about The Circuit Method in the site chat.', 'A person will read this thread and answer you.', 'Noel Pena'].join('\n\n') };
   }
-  // The vendor contact is copied only on a booth or vendor follow up, and only if the server names one.
-  const vendorCc = summary.booth ? normalEmail(env.SCHOLAR_VENDOR_CC) : null;
-  return { threadId: input.threadId, subject: draft.subject, body: draft.body, cc: vendorCc ? [vendorCc] : [], route, status: 'draft', createdAt: input.now ?? new Date().toISOString() };
+  // The vendor contact is copied only when the latest message itself asks for a booth, vendor spot or sponsorship, and only if the server names one.
+  const vendorCc = summary.boothRequestedNow ? normalEmail(env.SCHOLAR_VENDOR_CC) : null;
+  return { threadId: input.threadId, subject: draft.subject, body: draft.body, cc: vendorCc ? [vendorCc] : [], route, threadToken: input.threadId, replyTo: replyAddress(input.threadId, env), status: 'draft', createdAt: input.now ?? new Date().toISOString() };
 }

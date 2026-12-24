@@ -28,7 +28,7 @@ export default function ScholarChat({ site, initialOpen = false }: { site: SiteI
   const [busy, setBusy] = useState(false)
   const [offerEmail, setOfferEmail] = useState(false)
   const [email, setEmail] = useState('')
-  const [emailState, setEmailState] = useState<'idle' | 'sending' | 'done' | 'error'>('idle')
+  const [emailState, setEmailState] = useState<'idle' | 'sending' | 'saved' | 'not_saved' | 'error' | 'failed'>('idle')
   const launcherRef = useRef<HTMLButtonElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
@@ -40,6 +40,16 @@ export default function ScholarChat({ site, initialOpen = false }: { site: SiteI
     if (open) inputRef.current?.focus()
     else if (wasOpen.current) launcherRef.current?.focus()
     wasOpen.current = open
+  }, [open])
+
+  // On the document, so Escape closes the panel wherever the focus is, the launcher included.
+  useEffect(() => {
+    if (!open) return
+    const onEscape = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing) setOpen(false)
+    }
+    document.addEventListener('keydown', onEscape)
+    return () => document.removeEventListener('keydown', onEscape)
   }, [open])
 
   useEffect(() => {
@@ -93,12 +103,6 @@ export default function ScholarChat({ site, initialOpen = false }: { site: SiteI
       void send(input)
     }
   }
-  const onPanelKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Escape') {
-      e.stopPropagation()
-      setOpen(false)
-    }
-  }
 
   const sendEmail = async (e: FormEvent) => {
     e.preventDefault()
@@ -114,11 +118,17 @@ export default function ScholarChat({ site, initialOpen = false }: { site: SiteI
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ site, email: value, messages: history(bubbles) }),
       })
+      if (res.status === 400) {
+        setEmailState('error')
+        return
+      }
       if (!res.ok) throw new Error('bad status')
-      setEmailState('done')
+      const data = (await res.json()) as { persisted?: unknown }
+      // only the server knows whether the note was stored, so nothing but a plain true counts as saved
+      setEmailState(data.persisted === true ? 'saved' : 'not_saved')
       setEmail('')
     } catch {
-      setEmailState('error')
+      setEmailState('failed')
     }
   }
 
@@ -130,7 +140,6 @@ export default function ScholarChat({ site, initialOpen = false }: { site: SiteI
         <div
           role="dialog"
           aria-label={UI_COPY.dialogLabel}
-          onKeyDown={onPanelKeyDown}
           className="flex h-[min(34rem,calc(100vh-7rem))] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-line-strong bg-ink text-fg shadow-xl"
         >
           <div className="flex items-center gap-3 border-b border-line px-4 py-3">
@@ -202,7 +211,7 @@ export default function ScholarChat({ site, initialOpen = false }: { site: SiteI
                 ))}
               </div>
             )}
-            {offerEmail && emailState !== 'done' && (
+            {offerEmail && emailState !== 'saved' && emailState !== 'not_saved' && (
               <form onSubmit={sendEmail} className="rounded-2xl border border-line px-4 py-3" noValidate>
                 <label htmlFor={emailId} className="block text-xs text-muted">
                   {UI_COPY.emailOffer}
@@ -216,7 +225,7 @@ export default function ScholarChat({ site, initialOpen = false }: { site: SiteI
                     value={email}
                     onChange={(e) => {
                       setEmail(e.target.value)
-                      if (emailState === 'error') setEmailState('idle')
+                      if (emailState === 'error' || emailState === 'failed') setEmailState('idle')
                     }}
                     placeholder={UI_COPY.emailLabel}
                     className="min-w-0 flex-1 rounded-full border border-line-strong bg-ink px-3 py-2 text-sm text-fg"
@@ -225,16 +234,16 @@ export default function ScholarChat({ site, initialOpen = false }: { site: SiteI
                     {UI_COPY.emailSend}
                   </button>
                 </div>
-                {emailState === 'error' && (
+                {(emailState === 'error' || emailState === 'failed') && (
                   <p className="mt-2 text-xs text-fg" role="alert">
-                    {UI_COPY.emailError}
+                    {emailState === 'failed' ? UI_COPY.emailFailed : UI_COPY.emailError}
                   </p>
                 )}
               </form>
             )}
-            {emailState === 'done' && (
+            {(emailState === 'saved' || emailState === 'not_saved') && (
               <p className="text-xs text-muted" role="status">
-                {UI_COPY.emailThanks}
+                {emailState === 'saved' ? UI_COPY.emailThanks : UI_COPY.emailNotSaved}
               </p>
             )}
             <div ref={endRef} />
