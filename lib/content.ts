@@ -36,6 +36,12 @@ export const getGlossary = cache(async () => {
   return tidy(glossary)
 })
 
+export const getBook = cache(async () => {
+  const book = await reader.singletons.book.read()
+  if (!book) throw new Error('content/book.yaml is missing')
+  return tidy(book)
+})
+
 export const getPage = cache(async (slug: string) => {
   const page = await reader.collections.pages.read(slug)
   return page ? tidy(page) : null

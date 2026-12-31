@@ -12,6 +12,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...notes.map((note) => `/field-notes/${note.slug}`),
     '/method/glossary',
     '/scorecard',
+    '/book',
   ]
   const unique = Array.from(new Set(paths))
 

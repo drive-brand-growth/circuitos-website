@@ -45,6 +45,8 @@ linkGroups:
         href: /autopsy
       - label: About
         href: /about
+      - label: Book
+        href: /book
       - label: Work with me
         href: /work-with-me
       - label: "{{email}}"
