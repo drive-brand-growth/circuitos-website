@@ -1,0 +1,110 @@
+{
+  "page": "/book",
+  "source": "local production build",
+  "sizes": [
+    {
+      "width": 1440,
+      "height": 900,
+      "status": 200,
+      "page": {
+        "overflowPx": 0,
+        "widest": null,
+        "elementsMeasured": 208
+      },
+      "screenshots": [
+        "book-1440x900.png",
+        "book-1440x900-full.png"
+      ],
+      "menu": null,
+      "links": {
+        "main": {
+          "count": 1,
+          "heading": "The Circuit Method: Making Revenue More Predictable with Bayesian Forecasts, Causal Tests, and Decision Rules",
+          "overflowPx": 0,
+          "widest": null,
+          "elementsMeasured": 207
+        },
+        "footer": {
+          "count": 1,
+          "heading": "The Circuit Method: Making Revenue More Predictable with Bayesian Forecasts, Causal Tests, and Decision Rules",
+          "overflowPx": 0,
+          "widest": null,
+          "elementsMeasured": 207
+        }
+      },
+      "externalRequestsBlocked": []
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "page": {
+        "overflowPx": 0,
+        "widest": null,
+        "elementsMeasured": 208
+      },
+      "screenshots": [
+        "book-390x844.png",
+        "book-390x844-full.png"
+      ],
+      "menu": {
+        "overflowPx": 0,
+        "widest": null,
+        "elementsMeasured": 226
+      },
+      "links": {
+        "main": {
+          "count": 1,
+          "heading": "The Circuit Method: Making Revenue More Predictable with Bayesian Forecasts, Causal Tests, and Decision Rules",
+          "overflowPx": 0,
+          "widest": null,
+          "elementsMeasured": 207
+        },
+        "footer": {
+          "count": 1,
+          "heading": "The Circuit Method: Making Revenue More Predictable with Bayesian Forecasts, Causal Tests, and Decision Rules",
+          "overflowPx": 0,
+          "widest": null,
+          "elementsMeasured": 207
+        }
+      },
+      "externalRequestsBlocked": []
+    },
+    {
+      "width": 360,
+      "height": 740,
+      "status": 200,
+      "page": {
+        "overflowPx": 0,
+        "widest": null,
+        "elementsMeasured": 208
+      },
+      "screenshots": [
+        "book-360x740.png",
+        "book-360x740-full.png"
+      ],
+      "menu": {
+        "overflowPx": 0,
+        "widest": null,
+        "elementsMeasured": 226
+      },
+      "links": {
+        "main": {
+          "count": 1,
+          "heading": "The Circuit Method: Making Revenue More Predictable with Bayesian Forecasts, Causal Tests, and Decision Rules",
+          "overflowPx": 0,
+          "widest": null,
+          "elementsMeasured": 207
+        },
+        "footer": {
+          "count": 1,
+          "heading": "The Circuit Method: Making Revenue More Predictable with Bayesian Forecasts, Causal Tests, and Decision Rules",
+          "overflowPx": 0,
+          "widest": null,
+          "elementsMeasured": 207
+        }
+      },
+      "externalRequestsBlocked": []
+    }
+  ]
+}

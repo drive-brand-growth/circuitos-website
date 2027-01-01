@@ -2,18 +2,10 @@ import Image from 'next/image'
 import PageShell from '@/components/PageShell'
 import Callout from '@/components/ui/Callout'
 import { getBook } from '@/lib/content'
-import { pageMeta } from '@/lib/seo'
+import { bookJsonLd, bookMeta, jsonLdHtml } from '@/lib/seo'
 
 export async function generateMetadata() {
-  const book = await getBook()
-  return {
-    ...pageMeta({
-      title: book.title,
-      description: `${book.author}. ${book.forthcoming}. ${book.signature}`,
-      path: '/book',
-    }),
-    title: { absolute: book.title },
-  }
+  return bookMeta(await getBook())
 }
 
 /** One row of the page: the heading on the left, its copy on the right. */
@@ -36,6 +28,7 @@ export default async function BookPage() {
 
   return (
     <PageShell>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(bookJsonLd(book)) }} />
       <section aria-labelledby="book-title" className="grid-bg page-top">
         <div className="shell grid items-center gap-x-16 gap-y-10 pb-section md:grid-cols-12">
           <div className="md:col-span-7">
