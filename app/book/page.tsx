@@ -2,7 +2,7 @@ import Image from 'next/image'
 import PageShell from '@/components/PageShell'
 import Callout from '@/components/ui/Callout'
 import { getBook } from '@/lib/content'
-import { bookJsonLd, bookMeta } from '@/lib/seo'
+import { bookJsonLd, bookMeta, jsonLdHtml } from '@/lib/seo'
 
 export async function generateMetadata() {
   return bookMeta(await getBook())
@@ -28,7 +28,7 @@ export default async function BookPage() {
 
   return (
     <PageShell>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(bookJsonLd(book)) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(bookJsonLd(book)) }} />
       <section aria-labelledby="book-title" className="grid-bg page-top">
         <div className="shell grid items-center gap-x-16 gap-y-10 pb-section md:grid-cols-12">
           <div className="md:col-span-7">

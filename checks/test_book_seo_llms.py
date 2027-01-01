@@ -8,8 +8,11 @@ The approved words come from test_book_page.py, which holds them apart from
 content/book.yaml, so an edit there cannot approve itself. The data shape is
 checked first. The overflow checks drive the browser used by viewport_collision.py.
 """
+import contextlib
 import json
+import os
 import re
+import subprocess
 from hashlib import sha256
 from urllib.parse import urlsplit
 
@@ -17,7 +20,7 @@ import pytest
 
 import book_overflow
 from test_book_page import (
-    ABSTRACT, AUTHOR, CONTENTS, COVER_SHA256, FORTHCOMING, ROOT, SIGNATURE, TITLE, Page, base_url, get,
+    ABSTRACT, AUTHOR, CONTENTS, COVER_SHA256, FORTHCOMING, ROOT, SIGNATURE, TITLE, Page, Tree, base_url, get,
 )
 
 SITE = "https://thecircuitmethod.com"
@@ -35,6 +38,34 @@ BOOK_SHAPE = {
     "@context": str, "@type": str, "@id": str, "name": str, "author": dict, "description": str,
     "creativeWorkStatus": str, "inLanguage": str, "image": str, "url": str, "mainEntityOfPage": str,
 }
+
+# Renders the real app/book/page.tsx and lib/seo.ts with the given book content.
+# Only the page frame, the image, and the content reader are stand-ins.
+RENDER_BOOK_PAGE = r"""
+const fs = require('fs'), path = require('path'), Module = require('module');
+const load = Module.createRequire(process.cwd() + '/package.json');
+const ts = load('typescript'), React = load('react');
+const book = JSON.parse(process.env.BOOK_JSON);
+const frame = ({ children }) => React.createElement('main', null, children);
+const standIns = {
+  '@/components/PageShell': { __esModule: true, default: frame },
+  '@/components/ui/Callout': { __esModule: true, default: frame },
+  '@/lib/content': { getBook: async () => book },
+  'next/image': { __esModule: true, default: () => null },
+};
+const original = Module._load;
+Module._load = (name, ...rest) =>
+  standIns[name] || original(name.startsWith('@/') ? path.resolve(name.slice(2)) : name, ...rest);
+for (const kind of ['.ts', '.tsx']) {
+  Module._extensions[kind] = (module, file) => module._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+    fileName: file,
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText, file);
+}
+load('./app/book/page.tsx').default().then((page) => {
+  process.stdout.write(load('react-dom/server').renderToStaticMarkup(page));
+}).catch((error) => { console.error(error); process.exit(1); });
+"""
 
 
 @pytest.fixture(scope="module")
@@ -110,6 +141,31 @@ def test_book_json_ld_matches_what_a_reader_sees(page, book_ld):
     for claim in (book_ld["name"], book_ld["author"]["name"], book_ld["description"], book_ld["creativeWorkStatus"]):
         assert claim in seen
     assert page.one("html").attrs["lang"] == book_ld["inLanguage"]
+
+
+def test_book_json_ld_cannot_close_its_own_script_element():
+    """The real page, given content that tries to break out of the script."""
+    hostile = "Before </script><script>alert(1)</script> <!-- & after"
+    book = {
+        "title": f"{TITLE} {hostile}", "author": AUTHOR, "forthcoming": FORTHCOMING, "signature": SIGNATURE,
+        "introduction": "", "about": [hostile], "parts": [], "backMatter": [], "aboutAuthor": "",
+        "closing": {"heading": "", "paragraphs": []},
+        "cover": {"src": urlsplit(COVER).path, "width": 1200, "height": 1800, "alt": COVER_ALT},
+    }
+    done = subprocess.run(
+        ["node", "-"], input=RENDER_BOOK_PAGE, cwd=ROOT, env={**os.environ, "BOOK_JSON": json.dumps(book)},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    scripts = Tree(done.stdout).root.find("script")
+    assert [node.attrs for node in scripts] == [{"type": "application/ld+json"}]
+    raw = "".join(scripts[0].children)
+    assert "<" not in raw
+    assert r"\u003c/script>" in raw
+    block = json.loads(raw)
+    assert block["@type"] == "Book"
+    assert block["name"] == book["title"]
+    assert block["description"] == hostile
 
 
 def test_canonical_is_the_book_page(page):
@@ -218,3 +274,26 @@ def test_home_page_links_open_the_book(measured, size, place):
 @pytest.mark.parametrize("size", ["1440x900", "390x844", "360x740"])
 def test_pages_call_no_outside_host(measured, size):
     assert measured[size]["externalRequestsBlocked"] == []
+
+
+@pytest.mark.parametrize("without_menu, code", [
+    ([], 0),
+    (["390x844"], 1),
+    (["360x740"], 1),
+    (["390x844", "360x740"], 1),
+])
+def test_standalone_overflow_check_fails_without_the_mobile_menu(monkeypatch, tmp_path, without_menu, code):
+    """Runs main() on made up measurements. 1440x900 never has a menu button, and that is fine."""
+    clean = {"overflowPx": 0, "widest": None, "elementsMeasured": 1}
+    rows = [
+        {**size, "status": 200, "page": clean, "links": {"main": clean, "footer": clean},
+         "menu": None if name == "1440x900" or name in without_menu else clean}
+        for size in book_overflow.SIZES
+        for name in [f"{size['width']}x{size['height']}"]
+    ]
+    monkeypatch.setattr(book_overflow, "production_server", lambda: contextlib.nullcontext("http://unused"))
+    monkeypatch.setattr(book_overflow, "measure", lambda base, out=None: rows)
+    monkeypatch.setattr("sys.argv", ["book_overflow.py", "--out", str(tmp_path)])
+    with pytest.raises(SystemExit) as stop:
+        book_overflow.main()
+    assert stop.value.code == code

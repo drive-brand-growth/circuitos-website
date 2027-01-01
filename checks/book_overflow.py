@@ -8,6 +8,7 @@ clean while content is cut off at the edge. This also measures every element box
 and every line of text against the viewport. Content inside its own clipping or
 scrolling container is left out. Requests that leave this machine are blocked and
 listed. Standard library only. The browser is the one viewport_collision.py uses.
+Exits 1 on any overflow, or if the menu button is missing at a mobile width.
 """
 import argparse
 import json
@@ -17,6 +18,7 @@ from pathlib import Path
 from viewport_collision import REPO, browser, production_server
 
 SIZES = [{"width": 1440, "height": 900}, {"width": 390, "height": 844}, {"width": 360, "height": 740}]
+MOBILE_BELOW = 768
 
 STEPS = r"""
   const measure = (page, width) => page.evaluate((width) => {
@@ -50,7 +52,7 @@ STEPS = r"""
 
   const out = [];
   for (const { width, height } of args.sizes) {
-    const mobile = width < 768;
+    const mobile = width < args.mobileBelow;
     const context = await browser.newContext({
       viewport: { width, height }, isMobile: mobile, hasTouch: mobile, reducedMotion: 'reduce',
     });
@@ -107,7 +109,7 @@ STEPS = r"""
 
 
 def measure(base, out=None):
-    return browser(STEPS, {"base": base, "out": out and str(out.resolve()), "sizes": SIZES})
+    return browser(STEPS, {"base": base, "out": out and str(out.resolve()), "sizes": SIZES, "mobileBelow": MOBILE_BELOW})
 
 
 def main():
@@ -121,7 +123,10 @@ def main():
     (options.out / "overflow.json").write_text(report, encoding="utf-8")
     print(report, end="")
     measured = [m for row in rows for m in (row["page"], row["menu"], *row["links"].values()) if m]
-    sys.exit(0 if all(m.get("overflowPx") == 0 for m in measured) else 1)
+    no_menu = [f"{row['width']}x{row['height']}" for row in rows if row["width"] < MOBILE_BELOW and row["menu"] is None]
+    if no_menu:
+        print(f"FAIL: the mobile menu button is missing at {', '.join(no_menu)}", file=sys.stderr)
+    sys.exit(0 if not no_menu and all(m.get("overflowPx") == 0 for m in measured) else 1)
 
 
 if __name__ == "__main__":

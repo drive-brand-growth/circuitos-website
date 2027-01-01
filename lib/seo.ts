@@ -122,3 +122,8 @@ export function bookJsonLd(book: BookContent) {
     mainEntityOfPage: url,
   }
 }
+
+/** JSON for a script element. Escaping "<" keeps "</script>" in a value from ending it. */
+export function jsonLdHtml(data: object) {
+  return JSON.stringify(data).replace(/</g, '\\u003c')
+}
