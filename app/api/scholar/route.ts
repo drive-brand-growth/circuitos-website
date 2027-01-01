@@ -1,68 +1,54 @@
 import { AdmissionError, chatAdmission, clientKey, tooMany, type Release } from '@/lib/scholar/admission';
-import { continuityEnabled } from '@/lib/scholar/continuity';
 import { handleTurn, validateRequest } from '@/lib/scholar/engine';
 import { json, readJson } from '@/lib/scholar/http';
 import { normalizeApprovedPage } from '@/lib/scholar/routes';
 import { getRuntime } from '@/lib/scholar/runtime';
 import { record, recordTurnEvents } from '@/lib/scholar/telemetry';
-import { LIMITS, type ScholarResponse } from '@/lib/scholar/types';
+import { LIMITS } from '@/lib/scholar/types';
+import { chatIsOpen } from '@/lib/scholar-site';
 
 /*
- * Scholar chat. Stateless: the browser holds the history, the server stores
- * nothing. Message text is never logged.
+ * Scholar chat. Answers only from approved cards and fixed replies, whatever the model
+ * switches say: no model code is loaded here, and nothing a visitor types leaves the server.
+ * Stateless: the browser holds the history. Message text is never stored and never logged.
  */
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request): Promise<Response> {
+  if (!chatIsOpen()) return json({ error: 'Not found.' }, 404);
   let release: Release | null = null;
   try {
     const client = clientKey(request);
     chatAdmission.checkRate(client);
+    // one slot for the whole request. A slow sender holds it no longer than the deadline on the body.
+    release = chatAdmission.enter(client);
     const read = await readJson(request, LIMITS.maxBodyBytes);
     if (!read.ok) return read.response;
     const checked = validateRequest(read.value);
     if (!checked.ok) return json({ error: checked.error }, 400);
-    // taken after the body is in, so a slow sender cannot sit on a slot
-    release = chatAdmission.enter(client);
+    const req = checked.value;
+    const { response, meta } = handleTurn(req);
 
-    const req = { ...checked.value, page: normalizeApprovedPage(checked.value.page, checked.value.site) };
-    const rt = getRuntime(process.env);
-    const { response, meta } = await handleTurn(req, { model: rt.model, admitModel: () => chatAdmission.enterModel() });
-
-    // Telemetry is one ordered chain and the reply does not wait for it, so it cannot delay or fail the reply.
+    // Telemetry runs next to the reply on a budget of its own, so it cannot delay or fail the reply.
     if (req.sessionId) {
       const sessionId = req.sessionId;
-      const { decision } = response;
-      void record(() =>
-        recordTurnEvents(rt.sink, {
-          session: { sessionId, site: req.site, entryPage: req.page },
-          turn: {
-            sessionId,
-            turnIndex: meta.turnIndex,
-            intent: decision.intent,
-            action: decision.action,
-            ruleId: decision.ruleId,
-            mode: response.mode,
-            followUpResolved: meta.followUpResolved,
-            guardBlocked: meta.guardBlocked,
-            fallbackReason: meta.fallbackReason,
-            modelId: meta.modelId,
-            tier: meta.tier,
-            ttftMs: meta.ttftMs,
-            totalLatencyMs: meta.modelLatencyMs ?? meta.latencyMs,
+      const { intent, action, ruleId } = response.decision;
+      const { sink } = getRuntime(process.env);
+      void record((signal) =>
+        recordTurnEvents(
+          sink,
+          {
+            session: { sessionId, site: req.site, entryPage: normalizeApprovedPage(req.page, req.site) },
+            turn: { sessionId, turnIndex: meta.turnIndex, intent, action, ruleId, mode: response.mode, followUpResolved: meta.followUpResolved, guardBlocked: meta.guardBlocked, fallbackReason: null, modelId: null, tier: null, ttftMs: null, totalLatencyMs: meta.latencyMs },
+            outcome: { sessionId, intent, outcome: meta.outcome },
+            gap: meta.gapKey ? { site: req.site, intent, gapKey: meta.gapKey } : null,
           },
-          outcome: { sessionId, intent: decision.intent, outcome: meta.outcome },
-          gap: meta.gapKey ? { site: req.site, intent: decision.intent, gapKey: meta.gapKey } : null,
-        }),
+          signal,
+        ),
       );
     }
-
-    const out: ScholarResponse = { ...response };
-    if (continuityEnabled(process.env) && response.decision.intent === 'method' && response.decision.action === 'answer' && meta.state.answeredTurns >= 2) {
-      out.offerEmail = true;
-    }
-    return json(out);
+    return json(response);
   } catch (e) {
     if (e instanceof AdmissionError) return tooMany(e);
     return json({ error: 'Something went wrong. Please try again.' }, 500);

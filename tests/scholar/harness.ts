@@ -2,8 +2,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { handleTurn, type EngineDeps, type TurnResult } from '../../lib/scholar/engine';
+import { handleTurn, type TurnResult } from '../../lib/scholar/engine';
 import type { HashKind } from '../../lib/scholar/hashes';
+import { runModelTrial, type ModelTrial } from '../../lib/scholar/model-trial';
 import type { ChatTurn, ModelFn, SiteId } from '../../lib/scholar/types';
 
 export interface Case {
@@ -43,21 +44,28 @@ export const SYNTHETIC_HASHES = [
   hashItem(SYNTHETIC_HYPE, 'hype', true),
 ].join(',');
 process.env.SCHOLAR_PRIVATE_HASHES = SYNTHETIC_HASHES;
+// On dbg the chat has a switch, and these cases are about the chat while it is on. lib/parent-agent.test.ts tests the switch.
+process.env.PARENT_SCHOLAR_AGENT = '1';
 
 export interface Step {
   user: string;
+  /** what the site answers */
   result: TurnResult;
+  /** what an offline trial of the model made of the same turn. Null without a model. */
+  trial: ModelTrial | null;
 }
 
-/** Runs a conversation the way the browser would: each reply goes back into the history. */
-export async function converse(site: SiteId, turns: string[], deps: EngineDeps = {}, seed: ChatTurn[] = []): Promise<Step[]> {
+/** Runs a conversation the way the browser would: each reply goes back into the history. A model is only ever tried next to it. */
+export async function converse(site: SiteId, turns: string[], deps: { model?: ModelFn; timeoutMs?: number } = {}, seed: ChatTurn[] = []): Promise<Step[]> {
   const history: ChatTurn[] = [...seed];
   const steps: Step[] = [];
   for (const user of turns) {
     history.push({ role: 'user', content: user });
-    const result = await handleTurn({ messages: history.slice(-20), site }, deps);
+    const req = { messages: history.slice(-20), site };
+    const result = handleTurn(req);
+    const trial = deps.model ? await runModelTrial(req, deps.model, { timeoutMs: deps.timeoutMs }) : null;
     history.push({ role: 'assistant', content: result.response.reply });
-    steps.push({ user, result });
+    steps.push({ user, result, trial });
   }
   return steps;
 }

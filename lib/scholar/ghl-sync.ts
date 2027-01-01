@@ -1,11 +1,11 @@
 /*
- * GoHighLevel sync, planned first and run only when allowed. With the flag off,
- * or with no GHL settings, or with no client, the plan is returned as a dry run
- * record and nothing touches the network. An email someone typed into a chat proves
- * nothing about who they are, so a contact is only looked up or changed with a verified
- * binding: a reply the email provider verified, or an approval token a person issued for
- * this thread and this address. The client is passed in by each site
- * (see lib/scholar-ghl-port.ts) so this file can be identical in both repos.
+ * GoHighLevel sync, planned first and run only when allowed. No route loads this file: it is
+ * for a tool a person runs. With the flag off, or with no GHL settings, or with no client,
+ * the plan is returned as a dry run record and nothing touches the network. An address in a
+ * chat or on a mail proves nothing about who sent it, so a contact is only looked up or
+ * changed with an approval token a person issued for this thread and this address.
+ * The client is passed in by each site (see lib/scholar-ghl-port.ts) so this file can be
+ * identical in both repos.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { lifecycleTags, type TagInput } from './ghl-tags';
@@ -36,10 +36,11 @@ export interface GhlResult {
   reason: string;
 }
 
-/** What ties a contact to a thread. Nothing in a public request body can become one of these. */
-export type ContactBinding =
-  | { kind: 'verified_sender'; threadId: string; emailHash: string }
-  | { kind: 'human_approval'; token: string };
+/** What ties a contact to a thread: a person's approval, and nothing a request can carry. */
+export interface ContactBinding {
+  kind: 'human_approval';
+  token: string;
+}
 
 export function planGhlSync(threadId: string, tagInput: TagInput): GhlPlan {
   return {
@@ -67,8 +68,7 @@ export function issueContactApproval(secret: string, threadId: string, emailHash
 }
 
 export function bindingHolds(binding: ContactBinding | null | undefined, threadId: string, emailHash: string, env: Env, now: number = Date.now()): boolean {
-  if (!binding) return false;
-  if (binding.kind === 'verified_sender') return binding.threadId === threadId && binding.emailHash === emailHash;
+  if (binding?.kind !== 'human_approval') return false;
   const secret = env.SCHOLAR_CONTACT_APPROVAL_SECRET ?? '';
   const m = binding.token.match(/^(\d{10,16})\.([0-9a-f]{64})$/);
   if (secret.length < 16 || !m || Number(m[1]) <= now) return false;

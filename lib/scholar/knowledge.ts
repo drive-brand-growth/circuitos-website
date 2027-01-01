@@ -330,18 +330,18 @@ export const REPLIES = deepFreeze({
 export function contactCitation(site: SiteId): Citation {
   return site === 'circuit'
     ? { title: 'Work with me', href: '/work-with-me' }
-    : { title: 'Write to Noel about the method', href: '/#learn' };
+    : { title: 'Write to Noel about the method', href: 'mailto:noel@drivebrandgrowth.com' };
 }
 
 /**
- * Citation for a card. On The Circuit Method site this is the exact public page.
- * The dbg site does not link to The Circuit Method site today, so there the page
- * is cited by name and the link points at the dbg section about the method.
+ * Citation for a card: the exact public page behind it. On drivebrandgrowth.com the agent is
+ * on the page of the parent company, which has no section about the method and links to The
+ * Circuit Method site. So there the same page is given with its full address.
  */
 export function cardCitation(site: SiteId, card: Card): Citation {
   return site === 'circuit'
     ? { title: `The Circuit Method: ${card.pageTitle}`, href: card.path }
-    : { title: `The Circuit Method: ${card.pageTitle} (public method page)`, href: '/#path' };
+    : { title: `The Circuit Method: ${card.pageTitle} (public method page)`, href: `https://thecircuitmethod.com${card.path}` };
 }
 
 /** Fixed connecting phrases the engine puts around card text. Listed here so the number allow list knows them. */

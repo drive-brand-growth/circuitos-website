@@ -1,0 +1,26 @@
+Scholar agent, full page pictures and measurements in Chromium, from the production build on this machine, January 1, 2027.
+Every address but the local server was blocked. Overflow is how far the page is wider than the screen.
+The parent page asks for Inter and loads no font. The pictures of it are in Inter, given to the browser from a local file. The lines marked system font are the page exactly as served on this machine.
+circuitos-website loads its own Inter. Its small mono labels are in the mono font of this machine, because the build had no network.
+a.sr-only is the skip link of circuitos-website. It is hidden off screen on purpose and adds no overflow.
+
+== circuit
+desktop-1440x900 circuit-widget closed: scrollWidth 1440, innerWidth 1440, horizontal overflow 0 px, elements past the edge a.sr-only
+desktop-1440x900 circuit-widget closed, at the end of the page: footer words under the button: none
+desktop-1440x900 circuit-widget open, after one card question: scrollWidth 1440, innerWidth 1440, horizontal overflow 0 px, elements past the edge a.sr-only, panel inside the screen true (1040,272 to 1424,816)
+desktop-1440x900 circuit-widget: asked POST /api/scholar; source shown: The Circuit Method: Breaker -> /method/breaker
+desktop-1440x900 circuit-widget: Escape closes it true
+desktop-1440x900 circuit: page errors none, requests to other addresses none
+mobile-390x844 circuit-widget closed: scrollWidth 390, innerWidth 390, horizontal overflow 0 px, elements past the edge a.sr-only
+mobile-390x844 circuit-widget closed, at the end of the page: footer words under the button: The Circuit Method™ / .
+mobile-390x844 circuit-widget open, after one card question: scrollWidth 390, innerWidth 390, horizontal overflow 0 px, elements past the edge a.sr-only, panel inside the screen true (16,216 to 374,760)
+mobile-390x844 circuit-widget: asked POST /api/scholar; source shown: The Circuit Method: Breaker -> /method/breaker
+mobile-390x844 circuit-widget: Escape closes it true
+mobile-390x844 circuit: page errors none, requests to other addresses none
+mobile-360x740 circuit-widget closed: scrollWidth 360, innerWidth 360, horizontal overflow 0 px, elements past the edge a.sr-only
+mobile-360x740 circuit-widget closed, at the end of the page: footer words under the button: The Circuit Method™ / . / All rights reserved.
+mobile-360x740 circuit-widget open, after one card question: scrollWidth 360, innerWidth 360, horizontal overflow 0 px, elements past the edge a.sr-only, panel inside the screen true (16,112 to 344,656)
+mobile-360x740 circuit-widget: asked POST /api/scholar; source shown: The Circuit Method: Breaker -> /method/breaker
+mobile-360x740 circuit-widget: Escape closes it true
+mobile-360x740 circuit: page errors none, requests to other addresses none
+

@@ -43,9 +43,8 @@ export interface ScholarResponse {
   citations: Citation[];
   /** no private detail */
   decision: { intent: Intent; action: PolicyAction; ruleId: string };
-  mode: 'deterministic' | 'model';
-  /** set only when the email continuity flag is on and the exchange was useful */
-  offerEmail?: boolean;
+  /** the one way this site answers: from an approved card or a fixed line */
+  mode: 'deterministic';
 }
 
 export const LIMITS = {
@@ -78,6 +77,8 @@ export type Facet = 'short' | 'why' | 'example' | 'deep';
 export type RoleKey = 'revops' | 'sales_leader' | 'founder' | 'marketer' | 'analyst' | 'researcher' | 'executive';
 export type MeetingKey = 'pipeline_review' | 'forecast_call' | 'lead_routing' | 'approvals';
 
+export type Subject = TopicKey | 'booth_vendor' | 'inquiry' | 'special';
+
 /** State rebuilt on every request by replaying the visitor turns. Nothing is stored on the server. */
 export interface ConversationState {
   lastTopic: TopicKey | null;
@@ -89,10 +90,9 @@ export interface ConversationState {
   refused: Intent[];
   role: RoleKey | null;
   meeting: MeetingKey | null;
-  answeredTurns: number;
-  /** a booth, vendor spot or sponsorship request was made earlier in this conversation */
-  boothVendor: boolean;
-  /** the latest visitor turn itself makes that request. This is the only thing that may copy the vendor contact. */
+  /** what the latest turn that had a subject was about. A follow up draft is about this. */
+  subject: Subject | null;
+  /** the latest visitor turn asks for a booth, a vendor spot or a sponsorship, and for nothing else. Only this may copy the vendor contact. */
   boothNow: boolean;
   /** a personal, special or unusual request was made. A person handles it. */
   specialRequest: boolean;

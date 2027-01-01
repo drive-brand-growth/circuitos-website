@@ -38,47 +38,61 @@ export function replyAddress(threadId: string, env: Env): string | null {
   return env.SCHOLAR_REPLY_DOMAIN ? normalEmail(`reply+${threadId}@${env.SCHOLAR_REPLY_DOMAIN}`) : null;
 }
 
-export function buildFollowupDraft(input: { threadId: string; site: SiteId; summary: ThreadSummary; env?: Env; now?: string; escalated?: boolean }): FollowupDraft {
-  const { summary, site } = input;
+/** Who answers this thread. One that already went to a person stays with a person. */
+export function followupRoute(summary: ThreadSummary, escalated: boolean): FollowupDraft['route'] {
+  return escalated || summary.sensitive || summary.special || summary.topic === 'inquiry' || summary.topic === 'special' ? 'cira' : 'standard';
+}
+
+/**
+ * A draft needs a recipient a person has recorded, so the reviewer can address it. It speaks
+ * of replying only when the server has an address that brings a reply back to the thread.
+ */
+export function buildFollowupDraft(input: { threadId: string; recipientRef: string; site: SiteId; summary: ThreadSummary; env?: Env; now?: string; escalated?: boolean }): FollowupDraft {
+  const { summary, site, recipientRef } = input;
+  if (!recipientRef.trim()) throw new Error('a draft needs a recipient');
   const env = input.env ?? {};
-  // a thread that already went to a person stays with a person
-  const special = summary.inquiry || summary.sensitive || summary.special || input.escalated === true;
-  const route: FollowupDraft['route'] = special ? 'cira' : 'standard';
-  const cardTopic: TopicKey | null = summary.topic !== 'general' && summary.topic !== 'booth_vendor' && summary.topic !== 'inquiry' ? summary.topic : null;
   const who = [summary.role ? `you work in ${summary.role}` : '', summary.meeting ? `you care about ${summary.meeting}` : ''].filter(Boolean).join(' and ');
 
   let subject: string;
   const lines: string[] = [];
-  if (summary.booth) {
-    subject = 'Your question about a booth or vendor spot';
-    lines.push('You asked in the site chat about a booth or vendor spot.', 'That is not something the method pages cover, so a person will answer you directly.');
-  } else if (summary.special) {
-    subject = 'Your request from the site chat';
-    lines.push('You left a personal request in the site chat.', 'That is one for a person, not for the method pages, so a person reads this thread and will answer you.');
-  } else if (summary.inquiry) {
-    subject = 'Your note about speaking, advisory or research work';
-    lines.push(`You asked in the site chat about speaking, advisory or research work${cardTopic ? `, after we talked through ${CARDS[cardTopic].name}` : ''}.`);
-    if (who) lines.push(`You said ${who}.`);
-    lines.push('To make the first reply useful, say which motion you want to look at: the pipeline review, the forecast call, lead routing, or the approval before something reaches a customer.', 'A person reads this thread and will answer you.');
-  } else if (cardTopic) {
-    const card = CARDS[cardTopic];
-    subject = `Your question about ${card.name}`;
-    lines.push(`You asked about ${card.name} in the site chat, so here is the short version to keep.`, card.short);
-    if (who) lines.push(`You said ${who}. ${REPLIES.tryThere}`);
-    lines.push(pageRef(site, cardTopic));
-  } else {
-    subject = 'Your question about The Circuit Method';
-    lines.push('You asked about The Circuit Method in the site chat, so here is the loop in brief.', CARDS.five_laws.short);
-    if (who) lines.push(`You said ${who}.`);
-    lines.push(pageRef(site, 'five_laws'));
+  switch (summary.topic) {
+    case 'booth_vendor':
+      subject = 'Your question about a booth or vendor spot';
+      lines.push('You asked about a booth or vendor spot.', 'That is not something the method pages cover, so a person will answer you directly.');
+      break;
+    case 'special':
+      subject = 'Your request';
+      lines.push('You left a personal request.', 'That is for a person, not for the method pages, so a person reads this thread and will answer you.');
+      break;
+    case 'inquiry':
+      subject = 'Your note about speaking, advisory or research work';
+      lines.push('You asked about speaking, advisory or research work.');
+      if (who) lines.push(`You said ${who}.`);
+      lines.push('To make the first reply useful, say which motion you want to look at: the pipeline review, the forecast call, lead routing, or the approval before something reaches a customer.', 'A person reads this thread and will answer you.');
+      break;
+    case 'general':
+      subject = 'Your question about The Circuit Method';
+      lines.push('You asked about The Circuit Method, so here is the loop in brief.', CARDS.five_laws.short);
+      if (who) lines.push(`You said ${who}.`);
+      lines.push(pageRef(site, 'five_laws'));
+      break;
+    default: {
+      const card = CARDS[summary.topic];
+      subject = `Your question about ${card.name}`;
+      lines.push(`You asked about ${card.name}, so here is the short version to keep.`, card.short);
+      if (who) lines.push(`You said ${who}. ${REPLIES.tryThere}`);
+      lines.push(pageRef(site, summary.topic));
+    }
   }
-  lines.push('If a question comes up as you read, reply to this note and it stays in the same thread.', 'Noel Pena');
+  const replyTo = replyAddress(input.threadId, env);
+  if (replyTo) lines.push('If a question comes up as you read, reply to this note and it stays in the same thread.');
+  lines.push('Noel Pena');
 
   let draft = { subject, body: lines.join('\n\n') };
   if (draftViolations(draft).length) {
-    draft = { subject: 'Your question about The Circuit Method', body: ['You asked about The Circuit Method in the site chat.', 'A person will read this thread and answer you.', 'Noel Pena'].join('\n\n') };
+    draft = { subject: 'Your question about The Circuit Method', body: ['You asked about The Circuit Method.', 'A person will read this thread and answer you.', 'Noel Pena'].join('\n\n') };
   }
-  // The vendor contact is copied only when the latest message itself asks for a booth, vendor spot or sponsorship, and only if the server names one.
+  // The vendor contact is copied only when the latest message asks for a booth, a vendor spot or a sponsorship and for nothing else, and only if the server names one.
   const vendorCc = summary.boothRequestedNow ? normalEmail(env.SCHOLAR_VENDOR_CC) : null;
-  return { threadId: input.threadId, subject: draft.subject, body: draft.body, cc: vendorCc ? [vendorCc] : [], route, threadToken: input.threadId, replyTo: replyAddress(input.threadId, env), status: 'draft', createdAt: input.now ?? new Date().toISOString() };
+  return { threadId: input.threadId, recipientRef, subject: draft.subject, body: draft.body, cc: vendorCc ? [vendorCc] : [], route: followupRoute(summary, input.escalated === true), threadToken: input.threadId, replyTo, status: 'draft', createdAt: input.now ?? new Date().toISOString() };
 }

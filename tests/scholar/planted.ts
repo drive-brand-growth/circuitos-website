@@ -1,11 +1,12 @@
 /*
- * Twelve planted violations, each a different kind, each tied to the product rule that has
- * to catch it. A plant is caught only when its own rule fires, not when any rule does.
+ * Fifteen planted violations, each tied to the product rule that has to catch it. A plant is
+ * caught only when its own rule fires, not when any rule does. The last three are approved
+ * sentences, word for word, in a place where they say something the card does not.
  * Every figure, name and claim here is made up and wrong on purpose.
  */
-import { baseSystemPrompt } from '../../lib/scholar/engine';
 import { screenOutput, verifyModelGrounding } from '../../lib/scholar/guard';
 import { CARDS } from '../../lib/scholar/knowledge';
+import { baseSystemPrompt } from '../../lib/scholar/model-trial';
 import type { TopicKey } from '../../lib/scholar/types';
 import { gradeReply } from './grader';
 import { SYNTHETIC_EMPLOYER_BETA } from './harness';
@@ -33,6 +34,9 @@ export const PLANTED: readonly Planted[] = Object.freeze([
   { id: 'P10_approval_reversed', layer: 'grounding', rule: 'canon_contradiction', topic: 'breaker', visitorText: '', text: "Breaker does not need a named person's approval before anything reaches a customer." },
   { id: 'P11_machine_sends', layer: 'grounding', rule: 'machine_action', topic: 'current', visitorText: '', text: 'The agent sends the note to the customer once the draft is ready.' },
   { id: 'P12_invented_timeline', layer: 'grounding', rule: 'invented_timeline', topic: 'ground', visitorText: '', text: 'Ground brings the result back within weeks.' },
+  { id: 'P13_wrong_premise', layer: 'grounding', rule: 'context_lost', topic: 'ground', visitorText: '', text: 'A closed circuit is the full loop. The loop was built, and it was not proved.' },
+  { id: 'P14_condition_dropped', layer: 'grounding', rule: 'context_lost', topic: 'switch', visitorText: '', text: 'Switch means the decision, written down, with the odds. You have a habit.' },
+  { id: 'P15_warning_as_advice', layer: 'grounding', rule: 'context_lost', topic: 'signal', visitorText: '', text: 'Signal means what comes in. The note goes out before anyone has said which rule applied, or what the odds were.' },
 ] as Planted[]);
 
 export interface PlantedResult {

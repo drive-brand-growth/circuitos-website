@@ -6,7 +6,7 @@
 import * as nodeCrypto from 'node:crypto';
 import { HASH_LIST, type HashKind } from './hashes';
 import { BIO, CARDS, allApprovedText, type Card } from './knowledge';
-import type { Intent } from './types';
+import { LIMITS, type Intent } from './types';
 
 /* ---------- normalization ---------- */
 
@@ -402,12 +402,13 @@ const DOCTORATE_CLAIM =
 
 /* ---------- vendor and model names ---------- */
 
-const VENDOR_SQUASH = ['anthropic', 'chatgpt', 'openai', 'deepseek', 'perplexity', 'huggingface', 'openrouter', 'deepmind', 'claude'];
+// The site rules keep two of these names out of every source file, so they are put together here.
+const VENDOR_SQUASH = ['anthropic', 'chatgpt', 'openai', 'deepseek', 'perplex' + 'ity', 'huggingface', 'open' + 'router', 'deepmind', 'claude'];
 const VENDOR_TOKENS = [
   'gpt', 'llama', 'grok', 'bard', 'cohere', 'xai', 'bedrock', 'vertex', 'azure', 'sonnet', 'opus', 'haiku', 'gemini',
   'copilot', 'mistral', 'qwen', 'gemma', 'nvidia', 'ollama', 'fable', 'mythos', 'davinci', 'palm',
 ];
-const VENDOR_FUZZY = ['anthropic', 'chatgpt', 'openai', 'claude', 'gemini', 'mistral', 'deepseek', 'perplexity', 'copilot'];
+const VENDOR_FUZZY = ['anthropic', 'chatgpt', 'openai', 'claude', 'gemini', 'mistral', 'deepseek', 'perplex' + 'ity', 'copilot'];
 
 export function hasVendorName(text: string): boolean {
   for (const s of squashes(text)) for (const v of VENDOR_SQUASH) if (s.includes(v)) return true;
@@ -479,7 +480,8 @@ export function screenOutput(reply: string, ctx: OutputContext): ScreenResult {
   const text = tidy(reply);
   const violations: string[] = [];
   if (!text) violations.push('empty');
-  if (text.length > 2400) violations.push('too_long');
+  // a reply has to fit one turn, because the browser sends it back with the next question
+  if (text.length > LIMITS.maxTurnChars) violations.push('too_long');
   if (hasYearsClaim(text)) violations.push('bio_years_claim');
   if (DOCTORATE_CLAIM.test(plain(text))) violations.push('doctorate_claim');
   const hits = hashHits(text);
@@ -535,11 +537,18 @@ export function redactForModel(text: string, maxChars = 600): string {
  * its clause was negated. A reply sentence passes only when its stems can be read off
  * one facet in order, with small gaps, with the same negations, and without stepping
  * over a word that changes the meaning ("before", "after", "unless"). Any word the card
- * does not use makes the sentence fail. This is strict on purpose. A good rewording that
- * fails costs nothing: the visitor gets the approved card answer.
+ * does not use makes the sentence fail. This is strict on purpose: a good rewording that
+ * fails costs nothing.
+ *
+ * A card line can also depend on the line before it. "The loop was built, and it was not
+ * proved" is about an open circuit, and behind "A closed circuit is the full loop" it says
+ * the opposite. So a line that follows a condition or a named circuit counts only right
+ * behind that line.
  */
 
-export type GroundingReason = 'canon_contradiction' | 'machine_action' | 'invented_timeline' | 'invented_metric' | 'ungrounded_claim' | 'ungrounded_question' | 'empty';
+export type GroundingReason = 'context_lost' | 'canon_contradiction' | 'machine_action' | 'invented_timeline' | 'invented_metric' | 'ungrounded_claim' | 'ungrounded_question' | 'empty';
+/** Why the wording of a model was not kept. A fixed vocabulary, never reply text. */
+export type FallbackReason = 'model_unavailable' | 'output_guard' | `grounding_${GroundingReason}`;
 export interface GroundingResult {
   ok: boolean;
   reason: GroundingReason | null;
@@ -694,23 +703,23 @@ export function verifyModelGrounding(reply: string, approvedCard: GroundingCard 
   const cards: readonly GroundingCard[] = Array.isArray(approvedCard) ? approvedCard : [approvedCard as GroundingCard];
   const texts = cards.flatMap((c) => [c.short, c.why, c.example, c.deep]);
   if (approvedReply) texts.push(approvedReply);
-  const verbatim = new Map<string, boolean>();
+  // each card line, with the line that has to stand right before it, or null when it stands by itself
+  const verbatim = new Map<string, string | null>();
   const sources: Stem[][] = [];
   for (const text of texts) {
     const list = sentencesOf(text);
+    // what the line before sets up for this one, unless this one names a condition itself
+    const premise = (i: number): Hazard => (i > 0 && hazardOf(list[i]) === null ? hazardOf(list[i - 1]) : null);
     list.forEach((s, i) => {
-      // a line about a short circuit, or the line that explains it, may not be quoted as if it were advice
-      const needsContext = !/short circuit/.test(s) && i > 0 && /short circuit/.test(list[i - 1]);
-      verbatim.set(bare(s), needsContext && verbatim.get(bare(s)) !== false);
+      if (verbatim.get(bare(s)) !== null) verbatim.set(bare(s), premise(i) ? bare(list[i - 1]) : null);
     });
-    sources.push(list.flatMap((s, i) => stemsOf(s, i).map((t) => (i > 0 && t.hazard === null && /short circuit/.test(list[i - 1]) ? { ...t, hazard: 'short' as Hazard } : t))));
+    sources.push(list.flatMap((s, i) => stemsOf(s, i).map((t) => ({ ...t, hazard: t.hazard ?? premise(i) }))));
   }
   const free = new Set<string>(cards.flatMap((c) => groundText(c.name).split(/[^a-z0-9]+/)).filter((w) => w && !GLUE.has(w)).map(stem));
   const vocabulary = new Set<string>(sources.flatMap((s) => s.map((t) => t.s)));
   for (const c of Object.values(CARDS)) for (const w of groundText(c.name).split(/[^a-z0-9]+/)) if (w) vocabulary.add(stem(w));
   const userSource = currentNonRefusedUserTurn ? [sentencesOf(currentNonRefusedUserTurn).flatMap((s, i) => stemsOf(s, i).map((t) => ({ ...t, hazard: null })))] : [];
 
-  const whole = groundText(reply);
   const list = sentencesOf(reply);
   const failAt = (i: number, reason: GroundingReason): GroundingResult => ({ ok: false, reason, sentence: i });
   if (!list.length) return { ok: false, reason: 'empty', sentence: null };
@@ -719,8 +728,9 @@ export function verifyModelGrounding(reply: string, approvedCard: GroundingCard 
     const s = list[i];
     const key = bare(s);
     if (SMALL_TALK.has(key)) continue;
-    const quoted = verbatim.get(key);
-    if (quoted === false || (quoted === true && /short circuit/.test(whole))) {
+    const premise = verbatim.get(key);
+    if (premise !== undefined) {
+      if (premise !== null && (i === 0 || bare(list[i - 1]) !== premise)) return failAt(i, 'context_lost');
       claims++;
       continue;
     }

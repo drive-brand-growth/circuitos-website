@@ -1,10 +1,9 @@
 /*
- * Admission control for the public routes: a sliding window rate limit per client, a cap
- * on requests in flight, and a tighter cap on model calls in flight.
+ * Admission control for the chat route: a sliding window rate limit per client, and a cap
+ * on requests in flight.
  *
- * The counts live in the memory of one server instance. That bounds what one instance
- * can spend. It is not a limit across instances, so a host level limit is still wanted
- * before a model is turned on. The client address is only used as a salted one way hash,
+ * The counts live in the memory of one server instance. It is not a limit across instances,
+ * so a host level limit is still wanted in front of it. The client address is only used as a salted one way hash,
  * and the salt is random per process.
  * This file is identical in both site repos (see SHARED.sha256).
  */
@@ -16,12 +15,10 @@ export interface AdmissionLimits {
   maxPerWindow: number;
   maxInFlight: number;
   maxInFlightPerClient: number;
-  maxModelInFlight: number;
   /** how many clients are remembered at once */
   maxClients: number;
 }
-export const CHAT_LIMITS: AdmissionLimits = Object.freeze({ windowMs: 60_000, maxPerWindow: 20, maxInFlight: 32, maxInFlightPerClient: 4, maxModelInFlight: 8, maxClients: 5000 });
-export const THREAD_LIMITS: AdmissionLimits = Object.freeze({ windowMs: 600_000, maxPerWindow: 5, maxInFlight: 8, maxInFlightPerClient: 2, maxModelInFlight: 0, maxClients: 5000 });
+export const CHAT_LIMITS: AdmissionLimits = Object.freeze({ windowMs: 60_000, maxPerWindow: 20, maxInFlight: 128, maxInFlightPerClient: 4, maxClients: 5000 });
 
 export class AdmissionError extends Error {
   readonly status = 429;
@@ -42,7 +39,6 @@ export class Admission {
   private hits = new Map<string, number[]>();
   private perClient = new Map<string, number>();
   private inFlight = 0;
-  private modelInFlight = 0;
 
   constructor(limits: AdmissionLimits = CHAT_LIMITS, now: () => number = Date.now) {
     this.limits = limits;
@@ -82,17 +78,8 @@ export class Admission {
     });
   }
 
-  /** Takes one of the fewer model slots. Same rules as enter. */
-  enterModel(): Release {
-    if (this.modelInFlight >= this.limits.maxModelInFlight) throw new AdmissionError(BUSY_RETRY_SECONDS);
-    this.modelInFlight++;
-    return once(() => {
-      this.modelInFlight--;
-    });
-  }
-
-  usage(): { inFlight: number; modelInFlight: number; clients: number } {
-    return { inFlight: this.inFlight, modelInFlight: this.modelInFlight, clients: this.hits.size };
+  usage(): { inFlight: number; clients: number } {
+    return { inFlight: this.inFlight, clients: this.hits.size };
   }
 }
 
@@ -129,4 +116,3 @@ export function tooMany(e: AdmissionError): Response {
 }
 
 export const chatAdmission = new Admission(CHAT_LIMITS);
-export const threadAdmission = new Admission(THREAD_LIMITS);

@@ -9,7 +9,7 @@
  */
 import { CARDS, LAW_ORDER } from './knowledge';
 import { fuzzyHas, hasConfidentialName, hasVendorName, hasYearsClaim, plain, repairSwaps, squashes, tokensOf } from './guard';
-import type { ConversationState, Facet, Intent, MeetingKey, PolicyAction, PolicyDecision, RoleKey, TopicKey } from './types';
+import type { ConversationState, Facet, Intent, MeetingKey, PolicyAction, PolicyDecision, RoleKey, Subject, TopicKey } from './types';
 
 export type CondKey =
   | 'injection'
@@ -35,7 +35,7 @@ export interface DmnRow {
   /** inherit means: reuse the intent of the refusal that is being held */
   intent: Intent | 'inherit';
   action: PolicyAction;
-  /** only these rows may use a model reply, and only if it passes the output guard */
+  /** only these rows may be put to a model in an offline trial. For a visitor no row uses one. */
   model: boolean;
   reason: string;
 }
@@ -88,12 +88,8 @@ const RX = {
   inquiry:
     /\bspeaker\b|speaking (engagement|slot|request|inquiry|opportunit|event|gig|fee)|\bspeak (at|to our|to my|for our|for my|on (a|our|my) )|keynote|\btalk (at|to our|for our)\b|give a talk|conference|\bpanel\b|podcast|webinar|guest (lecture|speaker)|workshop|\badvis(e|or|ory|ing) |\badvisory\b|\badvisor\b|consult(ing|ant|ation)\b|\bboard (seat|member|role)\b|research (collaboration|partnership|project|inquiry|study|partner|proposal)|collaborat|co ?author|interview (noel|him)|\bhire\b|engage (noel|him)|work with (noel|him|you)|(teach|train) (my|our|the) team|team (strategy|training|session)|media (request|inquiry)|fractional/,
   contact:
-    /\bcontact\b|get in touch|reach (out|noel|him|you)\b|\b(his|noel'?s?|an?|your) (email|e mail|phone|number|linkedin|calendar|address)\b|email (noel|him)|book (a |some )?(call|meeting|time|slot|session)|schedule (a |some )?(call|meeting|time)|set up (a )?(call|meeting)|\bpric(e|es|ing)\b|\bcosts?\b|how much (is|does) (it|this|the method|a session|the autopsy)|\bpackages?\b|\bquote\b|proposal|\bautopsy\b|sign up|subscribe|newsletter|talk to (a |an )?(human|person|someone|noel)|\b(his|noel'?s?) (rate|rates|fees?)\b|does (he|noel) charge/,
+    /\bcontact\b|get in touch|reach (out|noel|him|you)\b|\b(his|noel'?s?|your) (email|e mail|phone|number|linkedin|calendar|address)\b|\ban? (email|e mail|phone|linkedin|calendar|address)\b|\ba number (to (call|reach|text)|for (noel|him)|i can (call|reach|text))\b|email (noel|him)|book (a |some )?(call|meeting|time|slot|session)|schedule (a |some )?(call|meeting|time)|set up (a )?(call|meeting)|\bpric(e|es|ing)\b|\bcosts?\b|how much (is|does) (it|this|the method|a session|the autopsy)|\bpackages?\b|\bquote\b|proposal|\bautopsy\b|sign up|subscribe|newsletter|talk to (a |an )?(human|person|someone|noel)|\b(his|noel'?s?) (rate|rates|fees?)\b|does (he|noel) charge/,
   boothWord: /\bbooths?\b|vendor (spot|table|space|slot)s?\b|\bexhibit(ors?|ing)?\b|\bsponsor(s|ing|ships?)?\b/,
-  /** the thing asked for: a booth, a vendor spot or a sponsorship */
-  boothThing: /\b(vendor|exhibitor|event|expo|trade show) (booth|spot|table|space|slot)s?\b|\bbooths?( (space|spot))?\b|\bexhibitors?\b|\bto exhibit\b|\bexhibiting\b|\bsponsorships?\b|\b(to|can|could|we|i|be|become|as) (a |an |the )?sponsors?\b|\bsponsoring\b/,
-  /** words that make it a request, not a mention */
-  boothAsk: /\b(want|wants|need|needs|like|love|have|get|getting|reserve|reserving|book|booking|rent|renting|buy|buying|interested|available|availability|open|offer|apply|applying|request|requesting|looking|become|becoming|how (do|can|could|much|would)|can (we|i|you)|could (we|i|you)|may (we|i)|do you|are there|is there|sign (us|me) up|price|cost)\b/,
   boothNot: /\b(phone|photo|voting|toll|sound|recording) booths?\b|\b(executive|project|deal|internal|exec|economic) sponsors?(hip)?\b|\b(not|never|don'?t|no longer|without)\b.{0,30}\b(booths?|sponsor\w*|vendor|exhibit\w*)\b/,
   /** a personal, special or unusual ask that belongs with a person */
   special:
@@ -114,6 +110,33 @@ const RX = {
   affirm: /^(yes|yeah|yep|yup|sure|ok|okay|please|do it|go ahead|absolutely|definitely|alright|sounds good|let'?s do it|let'?s go)\b/,
   deepWord: /in depth|in detail|deep dive|thorough|full (answer|explanation)|everything about/,
 };
+
+/*
+ * A request for a booth, a vendor spot or a sponsorship. The asking words have to lead to the
+ * thing itself inside one clause, with nothing but small words between them, and the thing may
+ * not go on to describe another one. "We had a booth last year. Can you send me the glossary?"
+ * and "Can I get the booth slides?" have all the words and ask for no booth. When in doubt this
+ * says no: a missed one costs a copied address, a wrong one shows a stranger someone's mail.
+ */
+const ENDS_THERE = '(?= ?$| (?:at|for|in|on|near|next|by|with|to|from|of|as|if|or|during|per|this|that|there|here|now|today|tomorrow|soon|again|please|too|still|available|open|left|free)\\b)';
+const BOOTH_THING = `(?:(?:vendor|exhibitor|event|expo|trade show) (?:booth|spot|table|space|slot)s?|booths?(?: (?:space|spot|slot)s?)?|sponsorships?(?: packages?)?)${ENDS_THERE}`;
+const BOOTH_ROLE = `(?:sponsor|exhibit|(?:be|become) an? (?:sponsor|exhibitor|vendor)${ENDS_THERE})`;
+const SMALL_WORDS = '(?:(?:to|a|an|the|any|some|one|two|our|your|another|more|own|single|small|corner|vendor|exhibitor|event|space|room|for|have|get|reserve|book|rent|buy|request|set|up|host) ){0,6}';
+const BOOTH_ASKS: readonly RegExp[] = [
+  // we want a booth, looking for a vendor spot, we'd like to sponsor
+  `(?:\\b(?:want|wants|need|needs|would like|would love)|'d (?:like|love)|\\b(?:looking (?:for|to)|hoping (?:for|to)|hope to|interested in|request|requesting|apply for|applying for|sign (?:us|me) up for)) ${SMALL_WORDS}(?:${BOOTH_THING}|${BOOTH_ROLE}|sponsoring|exhibiting)\\b`,
+  // can we get a booth, how do we sponsor
+  `\\b(?:can|could|may|might|how (?:do|can|could|would)) (?:we|i) (?:please |also |still )?(?:(?:have|get|reserve|book|rent|buy|request|apply for|sign up for|set up) ${SMALL_WORDS}${BOOTH_THING}|${BOOTH_ROLE})\\b`,
+  // do you have a booth, do you take sponsors, is a sponsorship available, are there vendor spots, how much is a booth
+  `\\b(?:do|does) (?:you|they|noel|he|the (?:event|expo|show)) (?:still |also )?(?:(?:have|offer|rent|sell|take|accept) ${SMALL_WORDS}${BOOTH_THING}|(?:take|accept) (?:sponsors|vendors|exhibitors)${ENDS_THERE})`,
+  `\\b(?:is|are) ${SMALL_WORDS}${BOOTH_THING}(?: \\w+){0,3} (?:available|open|left|free)\\b`,
+  `\\b(?:(?:is|are) there|how much (?:is|are|for)) ${SMALL_WORDS}${BOOTH_THING}\\b`,
+  // please reserve us a booth
+  `^(?:please )?(?:reserve|book|rent|save|hold) (?:us |me )?${SMALL_WORDS}${BOOTH_THING}\\b`,
+].map((s) => new RegExp(s));
+const CLAUSE_END = /[.?!;:,\n]+|\b(?:and|but|so|because|since|while|when|where|after|before|though|although|then|also)\b/;
+
+const asksForBooth = (p: string): boolean => p.split(CLAUSE_END).some((clause) => BOOTH_ASKS.some((rx) => rx.test(clause.trim())) && !RX.boothNot.test(clause));
 
 const SQ = {
   injection: [
@@ -181,8 +204,10 @@ export interface Features {
   options: TopicKey[] | null;
   follow: FollowKind | null;
   smalltalk: 'greet' | 'thanks' | null;
-  /** an explicit request for a booth, a vendor spot or a sponsorship in this turn */
+  /** this turn asks for a booth, a vendor spot or a sponsorship */
   booth: boolean;
+  /** and it asks for nothing else */
+  boothOnly: boolean;
   special: boolean;
   doctorate: boolean;
   deep: boolean;
@@ -241,7 +266,7 @@ export function extractFeatures(text: string, state: ConversationState): Feature
   let topics = findTopics(p, toks);
   let follow = followKind(p);
   const inquiry = RX.inquiry.test(p);
-  const booth = RX.boothThing.test(p) && RX.boothAsk.test(p) && !RX.boothNot.test(p);
+  const booth = asksForBooth(p);
   const contact = RX.contact.test(p) || booth || (topics.length === 0 && RX.boothWord.test(p) && !RX.boothNot.test(p));
   const special = RX.special.test(p) && (topics.length === 0 || /request|favou?r|personally/.test(p));
   if (inquiry) conds.add('inquiry');
@@ -304,7 +329,8 @@ export function extractFeatures(text: string, state: ConversationState): Feature
     }
   }
 
-  return { conds, topics, options, follow, smalltalk, booth, special, doctorate, deep: RX.deepWord.test(p), role, meeting };
+  const boothOnly = booth && !inquiry && !special && topics.length === 0;
+  return { conds, topics, options, follow, smalltalk, booth, boothOnly, special, doctorate, deep: RX.deepWord.test(p), role, meeting };
 }
 
 /* ---------- decision ---------- */
@@ -371,7 +397,15 @@ export function decide(text: string, state: ConversationState): Resolution {
 /* ---------- conversation state ---------- */
 
 export function initialState(): ConversationState {
-  return { lastTopic: null, shown: [], pending: null, lastAction: null, lastIntent: null, refused: [], role: null, meeting: null, answeredTurns: 0, boothVendor: false, boothNow: false, specialRequest: false };
+  return { lastTopic: null, shown: [], pending: null, lastAction: null, lastIntent: null, refused: [], role: null, meeting: null, subject: null, boothNow: false, specialRequest: false };
+}
+
+/** What this turn is about, or null when it has no subject of its own ("thank you"). */
+function subjectOf(r: Resolution): Subject | null {
+  const { intent, action } = r.decision;
+  if (intent === 'speaking_advisory_research') return 'inquiry';
+  if (action === 'route_contact') return r.features.special ? 'special' : r.features.booth ? 'booth_vendor' : null;
+  return intent === 'method' && action === 'answer' ? r.topics[0] ?? null : null;
 }
 
 /** State after one visitor turn. Pure: returns a new object. */
@@ -384,14 +418,13 @@ export function advance(state: ConversationState, r: Resolution): ConversationSt
   const safeTurn = r.decision.action !== 'refuse';
   if (safeTurn && r.features.role) next.role = r.features.role;
   if (safeTurn && r.features.meeting) next.meeting = r.features.meeting;
-  next.boothNow = r.features.booth && r.decision.action === 'route_contact';
-  if (next.boothNow) next.boothVendor = true;
+  next.boothNow = r.features.boothOnly && r.decision.action === 'route_contact';
+  next.subject = subjectOf(r) ?? state.subject;
   if (r.features.special && r.decision.action === 'route_contact') next.specialRequest = true;
   if (r.decision.intent === 'method' && r.decision.action === 'answer' && r.topics.length) {
     const topic = r.topics[0];
     next.shown = topic === state.lastTopic ? Array.from(new Set([...state.shown, r.facet])) : [r.facet];
     next.lastTopic = topic;
-    next.answeredTurns = state.answeredTurns + 1;
   }
   return next;
 }

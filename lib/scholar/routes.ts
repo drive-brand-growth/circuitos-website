@@ -1,7 +1,8 @@
 /*
- * The pages each site really has. The page field in a request comes from the browser,
- * so it is only ever used as a key into this list. Anything else becomes "/other".
- * A test compares this list with the app folder of the repo it runs in.
+ * The pages of each site that have the agent. The page field in a request comes from the
+ * browser, so it is only ever used as a key into this list. Anything else becomes "/other".
+ * On dbg that is the one page of the parent company. A test compares the list with the site
+ * it runs in.
  * This file is identical in both site repos (see SHARED.sha256).
  */
 import type { SiteId } from './types';
@@ -9,7 +10,7 @@ import type { SiteId } from './types';
 export const OTHER_PAGE = '/other';
 
 export const SITE_ROUTES: Readonly<Record<SiteId, readonly string[]>> = Object.freeze({
-  dbg: Object.freeze(['/', '/privacy', '/sms-consent', '/terms']),
+  dbg: Object.freeze(['/']),
   circuit: Object.freeze([
     '/',
     '/about',

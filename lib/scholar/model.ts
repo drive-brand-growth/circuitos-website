@@ -1,18 +1,19 @@
 /*
- * Optional model call. Off unless SCHOLAR_MODEL_ENABLED is "true" and there is a key. Any
- * error, timeout or odd response gives null and the engine answers from the approved
- * cards. Plain fetch, no SDK, so the file can be identical in both site repos
+ * The call to a model, for offline trials only (see model-trial.ts). No route, page or
+ * component may import this file. Off unless SCHOLAR_MODEL_ENABLED is "true" and there is a
+ * key, and even then nothing a visitor types gets here. Any error, timeout or odd response
+ * gives null. Plain fetch, no SDK, so the file can be identical in both site repos
  * (see SHARED.sha256).
  *
  * Model ids are "provider/model" names, which one gateway key can serve across
- * providers. The gateway must speak the common chat completions format. With only an
+ * providers. The gateway must speak the common chat completions format, and its address has
+ * no default: nothing is sent to an address nobody chose. With only an
  * ANTHROPIC_API_KEY, the "anthropic/" models are called directly and any other
  * provider is skipped, because that key cannot reach it.
  */
 import type { ModelFn, ModelTier } from './types';
 
 const DIRECT_ENDPOINT = 'https://api.anthropic.com/v1/messages';
-export const DEFAULT_GATEWAY_URL = 'https://openrouter.ai/api/v1/chat/completions';
 export const MODEL_TIMEOUT_MS = 12000;
 /** the first model gets this long, so a hanging one still leaves time for the fallback */
 export const FIRST_ATTEMPT_MS = 7000;
@@ -42,7 +43,7 @@ interface Target {
 
 function httpsUrl(raw: string | undefined): string | null {
   try {
-    const u = new URL(raw?.trim() || DEFAULT_GATEWAY_URL);
+    const u = new URL(raw?.trim() ?? '');
     return u.protocol === 'https:' ? u.toString() : null;
   } catch {
     return null;

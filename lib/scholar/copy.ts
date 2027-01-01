@@ -1,5 +1,5 @@
 /*
- * Visitor facing labels for the chat widget. Kept apart from the cards so the
+ * Visitor facing labels for the chat. Kept apart from the cards so the
  * browser bundle stays small. No vendor or model is named anywhere here.
  * This file is identical in both site repos (see SHARED.sha256).
  */
@@ -18,13 +18,6 @@ export const UI_COPY = Object.freeze({
   thinking: 'Thinking',
   error: 'That did not go through. Please try again in a moment.',
   sources: 'Source',
-  emailOffer: 'Want this sent to you? Leave your email.',
-  emailLabel: 'Your email',
-  emailSend: 'Send it to me',
-  emailThanks: 'Saved. A person reviews each note before it goes out.',
-  emailNotSaved: 'Your note was not saved, so nobody will see it. Please use the contact link on this site instead.',
-  emailFailed: 'That did not go through, so nothing was saved. Please try again in a moment.',
-  emailError: 'That email address does not look right.',
   footnote: 'AI assistant. Answers come from the public method pages.',
 });
 

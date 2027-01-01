@@ -4,7 +4,7 @@ import type { GhlPort } from '@/lib/scholar/ghl-sync'
  * Site specific bridge from the shared Scholar sync plan to GoHighLevel.
  * The existing client in lib/ghl.ts only syncs a scored lead, so this port
  * makes the three small calls the Scholar plan needs, with the same API base
- * and version. It is built only when the sync flag is on and settings exist.
+ * and version. No route loads it: it is for a tool a person runs.
  */
 const API_BASE = 'https://services.leadconnectorhq.com'
 const API_VERSION = '2021-07-28'

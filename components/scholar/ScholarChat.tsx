@@ -1,14 +1,16 @@
 'use client'
 
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import ScholarAvatar from './ScholarAvatar'
 import { STARTERS, UI_COPY } from '@/lib/scholar/copy'
+import { fitHistory } from '@/lib/scholar/history'
 import { LIMITS, type ChatTurn, type Citation, type ScholarResponse, type SiteId } from '@/lib/scholar/types'
 
 /*
- * Scholar chat widget. The same component runs on both sites. It uses each
- * site's own color tokens (white page, near black ink) and adds no new chrome.
- * The conversation lives in component state only. Nothing is saved in the browser.
+ * Scholar chat widget for a page built with React. It uses the site's own color tokens and
+ * adds no new chrome. The conversation lives in component state only. Nothing is saved in
+ * the browser. The page of the parent company on dbg has no React, so lib/parent-agent.ts
+ * does the same there from the same words, limits and drawing.
  */
 
 type Bubble = ChatTurn & { citations?: Citation[]; local?: boolean }
@@ -26,15 +28,11 @@ export default function ScholarChat({ site, initialOpen = false }: { site: SiteI
   const [bubbles, setBubbles] = useState<Bubble[]>([])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
-  const [offerEmail, setOfferEmail] = useState(false)
-  const [email, setEmail] = useState('')
-  const [emailState, setEmailState] = useState<'idle' | 'sending' | 'saved' | 'not_saved' | 'error' | 'failed'>('idle')
   const launcherRef = useRef<HTMLButtonElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const sessionRef = useRef<string | undefined>(undefined)
   const wasOpen = useRef(initialOpen)
-  const emailId = useId()
 
   useEffect(() => {
     if (open) inputRef.current?.focus()
@@ -56,13 +54,6 @@ export default function ScholarChat({ site, initialOpen = false }: { site: SiteI
     endRef.current?.scrollIntoView?.({ block: 'end' })
   }, [bubbles, busy])
 
-  const history = useCallback((list: Bubble[]): ChatTurn[] => {
-    return list
-      .filter((b) => !b.local)
-      .map((b) => ({ role: b.role, content: b.content }))
-      .slice(-LIMITS.maxTurns)
-  }, [])
-
   const send = useCallback(
     async (text: string) => {
       const content = text.trim().slice(0, LIMITS.maxTurnChars)
@@ -76,13 +67,12 @@ export default function ScholarChat({ site, initialOpen = false }: { site: SiteI
         const res = await fetch('/api/scholar', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ messages: history(next), site, page: window.location.pathname || '/', sessionId: sessionRef.current }),
+          body: JSON.stringify({ messages: fitHistory(next.map((b) => ({ role: b.role, content: b.content })), LIMITS), site, page: (window.location.pathname || '/').slice(0, 200), sessionId: sessionRef.current }),
         })
         if (!res.ok) throw new Error('bad status')
         const data = (await res.json()) as ScholarResponse
         if (typeof data.reply !== 'string') throw new Error('bad shape')
         setBubbles((prev) => [...prev, { role: 'assistant', content: data.reply, citations: Array.isArray(data.citations) ? data.citations : [] }])
-        if (data.offerEmail && emailState === 'idle') setOfferEmail(true)
       } catch {
         setBubbles((prev) => [...prev, { role: 'assistant', content: UI_COPY.error, local: true }])
       } finally {
@@ -90,7 +80,7 @@ export default function ScholarChat({ site, initialOpen = false }: { site: SiteI
         inputRef.current?.focus()
       }
     },
-    [bubbles, busy, emailState, history, site],
+    [bubbles, busy, site],
   )
 
   const onSubmit = (e: FormEvent) => {
@@ -101,34 +91,6 @@ export default function ScholarChat({ site, initialOpen = false }: { site: SiteI
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       void send(input)
-    }
-  }
-
-  const sendEmail = async (e: FormEvent) => {
-    e.preventDefault()
-    const value = email.trim()
-    if (!/^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/.test(value) || value.length > 254) {
-      setEmailState('error')
-      return
-    }
-    setEmailState('sending')
-    try {
-      const res = await fetch('/api/scholar/thread', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ site, email: value, messages: history(bubbles) }),
-      })
-      if (res.status === 400) {
-        setEmailState('error')
-        return
-      }
-      if (!res.ok) throw new Error('bad status')
-      const data = (await res.json()) as { persisted?: unknown }
-      // only the server knows whether the note was stored, so nothing but a plain true counts as saved
-      setEmailState(data.persisted === true ? 'saved' : 'not_saved')
-      setEmail('')
-    } catch {
-      setEmailState('failed')
     }
   }
 
@@ -210,41 +172,6 @@ export default function ScholarChat({ site, initialOpen = false }: { site: SiteI
                   </button>
                 ))}
               </div>
-            )}
-            {offerEmail && emailState !== 'saved' && emailState !== 'not_saved' && (
-              <form onSubmit={sendEmail} className="rounded-2xl border border-line px-4 py-3" noValidate>
-                <label htmlFor={emailId} className="block text-xs text-muted">
-                  {UI_COPY.emailOffer}
-                </label>
-                <div className="mt-2 flex gap-2">
-                  <input
-                    id={emailId}
-                    type="email"
-                    autoComplete="email"
-                    maxLength={254}
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value)
-                      if (emailState === 'error' || emailState === 'failed') setEmailState('idle')
-                    }}
-                    placeholder={UI_COPY.emailLabel}
-                    className="min-w-0 flex-1 rounded-full border border-line-strong bg-ink px-3 py-2 text-sm text-fg"
-                  />
-                  <button type="submit" disabled={emailState === 'sending'} className="rounded-full bg-fg px-3 py-2 text-xs font-medium text-ink disabled:opacity-60">
-                    {UI_COPY.emailSend}
-                  </button>
-                </div>
-                {(emailState === 'error' || emailState === 'failed') && (
-                  <p className="mt-2 text-xs text-fg" role="alert">
-                    {emailState === 'failed' ? UI_COPY.emailFailed : UI_COPY.emailError}
-                  </p>
-                )}
-              </form>
-            )}
-            {(emailState === 'saved' || emailState === 'not_saved') && (
-              <p className="text-xs text-muted" role="status">
-                {emailState === 'saved' ? UI_COPY.emailThanks : UI_COPY.emailNotSaved}
-              </p>
             )}
             <div ref={endRef} />
           </div>
