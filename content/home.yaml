@@ -97,6 +97,12 @@ pillars:
     kicker: With your team
     title: Team strategy
     text: The pipeline review, the forecast call, routing, and approvals, with your team.
+  - href: /book
+    kicker: Forthcoming 2027
+    title: The book
+    text: >
+      The Circuit Method: Making Revenue More Predictable with Bayesian Forecasts,
+      Causal Tests, and Decision Rules, by Noel Pena.
 notesKicker: A note from the notebook
 notesTitle: From the notebook
 notesLede: One note on the same idea.

@@ -1,0 +1,99 @@
+# Approved word for word. checks/test_book_page.py holds its own copy, so a change here needs one there.
+title: >
+  The Circuit Method: Making Revenue More Predictable with Bayesian Forecasts,
+  Causal Tests, and Decision Rules
+author: Noel Pena
+forthcoming: Forthcoming 2027
+signature: >
+  Where data science and revenue leadership meet. AI earns its place only by
+  measured value.
+introduction: >
+  AI has been through seven decades of booms, busts and bold promises. The
+  tools keep changing. The test doesn't: did it serve its purpose, and can you
+  prove it?
+about:
+  - >
+    The Circuit Method presents a framework for making revenue more predictable
+    by making revenue decisions inspectable, repeatable, and testable. It unites
+    decision tables written in Decision Model and Notation (DMN), Bayesian
+    inference, and causal modeling in five stages: Signal, Switch, Current,
+    Breaker, and Ground.
+  - >
+    Through Prediction Before Reaction, leaders write the rules and record
+    forecasts before acting, then score forecast accuracy and test outcomes with
+    holdouts and controlled experiments. AI models draft the work, while rules
+    and accountable people decide, within a modular architecture of defined
+    deterministic code, flows, and triggers that is independent of any single
+    model.
+  - >
+    People use emotional intelligence to decide what matters and measured
+    knowledge to establish what happened, recording their judgments and
+    reviewing their errors so that they advance alongside AI. The book states
+    its assumptions and the limits of its evidence, and gives executives and
+    boards a basis for reviewing where AI has demonstrated value.
+parts:
+  - title: Part I. The Problem and the Instrument
+    chapters:
+      - number: "1"
+        title: "The Attribution Trap: Credit, Cause, and the Case for a Circuit"
+      - number: "2"
+        title: "EQ IQ AI: The Order of Intelligence"
+      - number: "3"
+        title: "Pipeline Autopsy and Signal Tracing: Reading Structure Before Intervening"
+  - title: Part II. The Five Stages
+    chapters:
+      - number: "4"
+        title: "Signal: Naming What Arrived"
+      - number: "5"
+        title: "Switch: Written Rules and Honest Odds"
+      - number: "6"
+        title: "Current: The Agent Drafts"
+      - number: "7"
+        title: "Breaker: Gates, Approvals, and Receipt Governed Autonomy"
+      - number: "8"
+        title: "Ground: Receipts, Calibration, and Published Misses"
+  - title: Part III. Taste, Cause, and Trajectory
+    chapters:
+      - number: "9"
+        title: "Taste as Data: The GOOD and BAD Golden Set"
+      - number: "10"
+        title: "Proving Cause: Holdouts, Controlled Before and After, and Experiments"
+      - number: "11"
+        title: "The Deal Trajectory Map: Momentum, Resistance, and the Signal Index"
+  - title: Part IV. Autonomy at Scale
+    chapters:
+      - number: "12"
+        title: "Receipt Governed Autonomy: Transfer, Owner Load, and the Operator's Discipline"
+      - number: 12b
+        title: "Deterministic Agent Skill Certification: Capability, Authority, and the Credential That Can Be Revoked"
+backMatter:
+  - title: Mathematical and Experimental Appendix
+    planned: false
+  - title: Operator Implementation Playbook
+    planned: false
+  - title: Receipts Index
+    planned: true
+  - title: Glossary of Circuit Vocabulary
+    planned: true
+aboutAuthor: MS, Digital Transformation (Data Analytics), University of Michigan Flint, expected 2027
+closing:
+  heading: A campaign runs, and pipeline rises. Did that campaign cause the result?
+  paragraphs:
+    - >
+      The Circuit Method helps leaders make revenue more predictable and check
+      their results with evidence.
+    - >
+      Before acting, write the decision rules and record Bayesian forecasts.
+      Afterward, score the forecasts and use causal tests to check what happened.
+    - >
+      Across five stages, from Signal to Ground, AI drafts the work. People
+      write the rules using Decision Model and Notation (DMN), and they remain
+      accountable for every decision.
+cover:
+  src: /book/circuit-method-cover-1200x1800.webp
+  width: 1200
+  height: 1800
+  alt: >
+    Front cover of The Circuit Method: Making Revenue More Predictable with
+    Bayesian Forecasts, Causal Tests, and Decision Rules, by Noel Pena.
+    Forthcoming 2027.

@@ -214,6 +214,52 @@ export default config({
         lede: fields.text({ label: 'Opening', multiline: true }),
       },
     }),
+    // Left out of ui.navigation on purpose. This copy is approved word for word.
+    book: singleton({
+      label: 'Book page',
+      path: 'content/book',
+      format: { data: 'yaml' },
+      previewUrl: '/book',
+      schema: {
+        title: fields.text({ label: 'Full title', validation: { isRequired: true } }),
+        author: fields.text({ label: 'Author', validation: { isRequired: true } }),
+        forthcoming: fields.text({ label: 'Forthcoming line', validation: { isRequired: true } }),
+        signature: fields.text({ label: 'Signature line', validation: { isRequired: true } }),
+        introduction: fields.text({ label: 'Introduction framing', multiline: true }),
+        about: fields.array(fields.text({ label: 'Paragraph', multiline: true }), { label: 'About the book' }),
+        parts: fields.array(
+          fields.object({
+            title: fields.text({ label: 'Part title' }),
+            chapters: fields.array(
+              fields.object({
+                number: fields.text({ label: 'Number', description: 'Text, because one chapter is 12b.' }),
+                title: fields.text({ label: 'Chapter title' }),
+              }),
+              { label: 'Chapters', itemLabel: (props) => props.fields.title.value || 'Chapter' },
+            ),
+          }),
+          { label: 'Parts', itemLabel: (props) => props.fields.title.value || 'Part' },
+        ),
+        backMatter: fields.array(
+          fields.object({
+            title: fields.text({ label: 'Title' }),
+            planned: fields.checkbox({ label: 'Planned', description: 'Not drafted yet. The page marks it as planned.' }),
+          }),
+          { label: 'Back matter', itemLabel: (props) => props.fields.title.value || 'Section' },
+        ),
+        aboutAuthor: fields.text({ label: 'About the author', validation: { isRequired: true } }),
+        closing: fields.object({
+          heading: fields.text({ label: 'Closing heading' }),
+          paragraphs: fields.array(fields.text({ label: 'Paragraph', multiline: true }), { label: 'Closing paragraphs' }),
+        }),
+        cover: fields.object({
+          src: fields.text({ label: 'Cover path', validation: { isRequired: true } }),
+          width: fields.integer({ label: 'Cover width', validation: { isRequired: true } }),
+          height: fields.integer({ label: 'Cover height', validation: { isRequired: true } }),
+          alt: fields.text({ label: 'Cover description', multiline: true, validation: { isRequired: true } }),
+        }),
+      },
+    }),
   },
   collections: {
     pages: collection({
