@@ -21,6 +21,17 @@ The agent drafts. The rules decide. An agent is a tool inside the method. It doe
 - Short circuit: skipping a gate.
 - Owner load: the minutes a day the system takes from the owner. The site states no minute count.
 
+## Book
+
+Title: The Circuit Method: Making Revenue More Predictable with Bayesian Forecasts, Causal Tests, and Decision Rules
+Author: Noel Pena
+Status: Forthcoming 2027
+Page: https://thecircuitmethod.com/book
+
+Where data science and revenue leadership meet. AI earns its place only by measured value.
+
+The Circuit Method presents a framework for making revenue more predictable by making revenue decisions inspectable, repeatable, and testable. It unites decision tables written in Decision Model and Notation (DMN), Bayesian inference, and causal modeling in five stages: Signal, Switch, Current, Breaker, and Ground.
+
 ## Pages
 
 - Home: https://thecircuitmethod.com/
@@ -39,6 +50,7 @@ The agent drafts. The rules decide. An agent is a tool inside the method. It doe
 - Practice sandbox: https://thecircuitmethod.com/practice
 - Pipeline Autopsy: https://thecircuitmethod.com/autopsy
 - Field notes: https://thecircuitmethod.com/field-notes
+- Book: https://thecircuitmethod.com/book
 - About Noel Pena: https://thecircuitmethod.com/about
 - Work with me: https://thecircuitmethod.com/work-with-me
 - Privacy: https://thecircuitmethod.com/privacy
@@ -50,4 +62,4 @@ It does not publish prices, client lists, testimonials, or results. The practice
 
 Contact: hello@usecircuitos.com
 
-Last updated: November 18, 2026
+Last updated: January 1, 2027

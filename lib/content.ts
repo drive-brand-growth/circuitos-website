@@ -105,6 +105,7 @@ export function isHeldCopy(value: string | null | undefined) {
 
 export type SiteContent = Awaited<ReturnType<typeof getSite>>
 export type HomeContent = Awaited<ReturnType<typeof getHome>>
+export type BookContent = Awaited<ReturnType<typeof getBook>>
 export type PageContent = NonNullable<Awaited<ReturnType<typeof getPage>>>
 export type StepContent = NonNullable<Awaited<ReturnType<typeof getStep>>>
 export type TermEntry = Awaited<ReturnType<typeof listTerms>>[number]
