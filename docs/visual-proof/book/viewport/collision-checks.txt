@@ -1,0 +1,33 @@
+Viewport proof and collision check for /book, local production build
+
+390x844: PASS
+  HTTP status: 200
+  text blocks and images checked: 67
+  colliding pairs: 0
+  page height: 5922 px
+  book-390x844-scroll01.png at scrollY 0
+  book-390x844-scroll02.png at scrollY 675
+  book-390x844-scroll03.png at scrollY 1350
+  book-390x844-scroll04.png at scrollY 2025
+  book-390x844-scroll05.png at scrollY 2700
+  book-390x844-scroll06.png at scrollY 3375
+  book-390x844-scroll07.png at scrollY 4050
+  book-390x844-scroll08.png at scrollY 4725
+  book-390x844-scroll09.png at scrollY 5078
+
+360x740: PASS
+  HTTP status: 200
+  text blocks and images checked: 67
+  colliding pairs: 0
+  page height: 6272 px
+  book-360x740-scroll01.png at scrollY 0
+  book-360x740-scroll02.png at scrollY 592
+  book-360x740-scroll03.png at scrollY 1184
+  book-360x740-scroll04.png at scrollY 1776
+  book-360x740-scroll05.png at scrollY 2368
+  book-360x740-scroll06.png at scrollY 2960
+  book-360x740-scroll07.png at scrollY 3552
+  book-360x740-scroll08.png at scrollY 4144
+  book-360x740-scroll09.png at scrollY 4736
+  book-360x740-scroll10.png at scrollY 5328
+  book-360x740-scroll11.png at scrollY 5532
