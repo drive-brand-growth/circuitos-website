@@ -70,6 +70,8 @@ export function middleware(request: NextRequest) {
   return response
 }
 
+// /api/scholar is left out: behind a middleware Next.js takes in a whole request body before the route sees it, and the
+// chat route has to cut off a body that is too large or too slow. Only this site calls it, so it needs no CORS headers.
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|mark.svg|logo-lockup.svg|robots.txt|sitemap.xml|llms.txt|llms-full.txt).*)'],
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|mark.svg|logo-lockup.svg|robots.txt|sitemap.xml|llms.txt|llms-full.txt|api/scholar$).*)'],
 }

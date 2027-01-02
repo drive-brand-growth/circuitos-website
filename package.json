@@ -7,7 +7,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "node --import ./tests/scholar/register.mjs --test tests/scholar/run.test.mjs",
+    "eval:scholar": "node --import ./tests/scholar/register.mjs eval/scholar-eval.mjs"
   },
   "dependencies": {
     "@keystatic/core": "^0.6.9",

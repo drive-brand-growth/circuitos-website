@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import { Inter, JetBrains_Mono } from 'next/font/google'
 import './globals.css'
 import Analytics from '@/components/Analytics'
+import ScholarChat from '@/components/scholar/ScholarChat'
 import { getSite } from '@/lib/content'
 import { publisherJsonLd, websiteJsonLd } from '@/lib/seo'
 import { SITE_URL } from '@/lib/site'
@@ -70,6 +71,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body>
         <Analytics />
         {children}
+        <ScholarChat site="circuit" />
       </body>
     </html>
   )
